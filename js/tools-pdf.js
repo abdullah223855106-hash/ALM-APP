@@ -1,5 +1,5 @@
 // ALM-APP PDF tools. All processing is local in the browser.
-import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js';
+import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=102';
 
 /* ---------- icons ---------- */
 const svg=inner=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;

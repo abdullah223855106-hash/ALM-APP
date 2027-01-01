@@ -6,10 +6,10 @@
 <title>ALM-APP — PDF ও ছবির প্রিমিয়াম স্টুডিও</title>
 <meta name="description" content="ALM-APP: privacy-focused PDF & image processing studio. সব প্রসেসিং আপনার ব্রাউজারেই — কোনো ফাইল সার্ভারে যায় না।">
 <meta name="theme-color" content="#063b3a">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="css/fonts.css">
-<link rel="stylesheet" href="css/app.css">
+<link rel="icon" href="icons/icon.svg?v=102" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=102">
+<link rel="stylesheet" href="css/fonts.css?v=102">
+<link rel="stylesheet" href="css/app.css?v=102">
 <script>
 // Apply saved theme/language before paint (no flash)
 (function(){try{var t=localStorage.getItem('alm-theme')||'system';
@@ -22,7 +22,7 @@ document.documentElement.lang=localStorage.getItem('alm-lang')||'bn';}catch(e){}
 <div id="app">
   <aside id="sidebar" aria-label="Main menu">
     <a class="brand" href="#/">
-      <span class="brand-mark" aria-hidden="true"><img src="icons/icon.svg" alt=""></span>
+      <span class="brand-mark" aria-hidden="true"><img src="icons/icon.svg?v=102" alt=""></span>
       <span class="brand-text"><strong>ALM-APP</strong><small id="brand-sub">PDF ও ছবির স্টুডিও</small></span>
     </a>
     <nav id="side-nav"></nav>
@@ -33,7 +33,7 @@ document.documentElement.lang=localStorage.getItem('alm-lang')||'bn';}catch(e){}
         <span class="owner-contact">📞 01406107008<br>✉️ abdullahalmuafy@gmail.com</span></span>
       </a>
       <div class="privacy-pill"><span aria-hidden="true">🛡</span><span id="privacy-pill-text">নিরাপদ ও সুরক্ষিত<br><small>সব প্রসেসিং আপনার ব্রাউজারেই</small></span></div>
-      <div class="version" id="version-text">ALM-APP v1.0.1</div>
+      <div class="version" id="version-text">ALM-APP v1.0.2</div>
     </div>
   </aside>
   <div id="scrim" hidden></div>
@@ -53,6 +53,6 @@ document.documentElement.lang=localStorage.getItem('alm-lang')||'bn';}catch(e){}
   <nav id="bottom-nav" aria-label="Mobile menu"></nav>
 </div>
 <div id="toasts" aria-live="polite"></div>
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=102"></script>
 </body>
 </html>
