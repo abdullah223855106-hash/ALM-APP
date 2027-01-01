@@ -1,0 +1,16 @@
+{
+  "name": "ALM-APP — PDF ও ছবির স্টুডিও",
+  "short_name": "ALM-APP",
+  "description": "Premium privacy-focused PDF & image processing studio. All processing in your browser.",
+  "lang": "bn",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#063b3a",
+  "theme_color": "#063b3a",
+  "icons": [
+    {"src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "icons/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}
+  ]
+}
