@@ -1,7 +1,7 @@
 // ALM-APP PDF tools. All processing is local in the browser.
-import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,errText,openPdfJs,state} from './core.js?v=131';
-import {encodePro} from './codecs.js?v=131';
-import {convertPdfToWord, convertImagesToWord, countAiKeys, getActiveAiProviders} from './pdf2word.js?v=131';
+import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,errText,openPdfJs,state} from './core.js?v=140';
+import {encodePro} from './codecs.js?v=140';
+import {convertPdfToWord, convertImagesToWord, countAiKeys, getActiveAiProviders} from './pdf2word.js?v=140';
 
 /* ---------- icons ---------- */
 const svg=inner=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;

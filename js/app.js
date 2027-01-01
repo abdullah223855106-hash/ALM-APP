@@ -1,9 +1,9 @@
 // ALM-APP shell: router, dashboard, tool-page framework, settings/about, PWA.
-import {L, $, $$, esc, fmtBytes, download, toast, errText, state, VERSION} from './core.js?v=131';
-import {PDF_TOOLS} from './tools-pdf.js?v=131';
-import {IMAGE_TOOLS} from './tools-image.js?v=131';
-import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=131';
-import {AI_PROVIDERS, getAiProviderConfig, saveAiProviderConfig, checkProviderModels} from './pdf2word.js?v=131';
+import {L, $, $$, esc, fmtBytes, download, toast, errText, state, VERSION} from './core.js?v=140';
+import {PDF_TOOLS} from './tools-pdf.js?v=140';
+import {IMAGE_TOOLS} from './tools-image.js?v=140';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=140';
+import {AI_PROVIDERS, getAiProviderConfig, saveAiProviderConfig, checkProviderModels} from './pdf2word.js?v=140';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -148,7 +148,7 @@ function toolPage(t) {
       </div>
       <div id="msg"></div>
     </div>
-    <div class="card" id="result-card" hidden><h2 style="font-size:1.15rem;margin-bottom:6px">✅ ${L('ফলাফল', 'Result')}</h2><div id="result"></div></div>`;
+    <div class="card" id="result-card" hidden><h2 class="result-title"><span class="success-check" aria-hidden="true">✓</span>${L('ফলাফল', 'Result')}</h2><div id="result"></div></div>`;
 
   const dz = $('#dz'), input = $('#file-input'), listEl = $('#file-list');
   let files = [], cancelled = false, running = false;
@@ -170,7 +170,7 @@ function toolPage(t) {
     addDownload(blob, name, label) {
       $('#result-card').hidden = false;
       const card = document.createElement('div'); card.className = 'download-card';
-      card.innerHTML = `<span style="font-size:1.5rem">📄</span><div class="grow"><div class="dname">${esc(name)}</div>
+      card.innerHTML = `<span class="dl-icon" aria-hidden="true">📄</span><div class="grow"><div class="dname">${esc(name)}</div>
         <small>${fmtBytes(blob.size)}${label ? ' • ' + esc(label) : ''}</small></div>`;
       const btn = document.createElement('button'); btn.className = 'btn btn-sm';
       btn.textContent = '⬇ ' + L('ডাউনলোড', 'Download');
@@ -196,7 +196,7 @@ function toolPage(t) {
     files.forEach((f, i) => {
       const d = document.createElement('div'); d.className = 'file-item';
       const isImg = f.type.startsWith('image/');
-      d.innerHTML = `${isImg ? `<img class="thumb" alt="">` : '<span style="font-size:1.4rem">📄</span>'}
+      d.innerHTML = `${isImg ? `<img class="thumb" alt="">` : '<span class="file-icon" aria-hidden="true">📄</span>'}
         <span class="fname">${esc(f.name)}</span><span class="fmeta">${fmtBytes(f.size)}</span>`;
       if (isImg) { const img = d.querySelector('img'); img.src = URL.createObjectURL(f); img.onload = () => URL.revokeObjectURL(img.src); }
       const rm = document.createElement('button'); rm.className = 'mini-btn'; rm.textContent = '✕'; rm.title = L('সরান', 'Remove');
@@ -314,9 +314,9 @@ function settingsPage() {
       <label class="field"><span>${L('API key (এক লাইনে একটি, সর্বোচ্চ ৫টি)', 'API keys (one per line, max 5)')}</span>
         <textarea class="ai-keys" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
           placeholder="${L('এখানে key বসান…', 'Paste keys here…')}" style="-webkit-text-security:disc">${esc(c.keys.join('\n'))}</textarea></label>
-      <label class="field"><span>${L('মডেলের নাম', 'Model name')}</span>
+      <label class="field"><span>${L('মডেলের নাম (auto লিখলে নিজে বেছে নেবে)', 'Model name (write auto to auto-select)')}</span>
         <input type="text" class="ai-model" autocomplete="off" autocapitalize="off" spellcheck="false"
-          value="${esc(c.model)}" placeholder="${esc(meta.defaultModel)}"></label>
+          value="${esc(c.model)}" placeholder="auto"></label>
       <div class="run-row">
         <button class="btn btn-ghost btn-sm ai-show">${L('দেখুন/লুকান', 'Show/hide')}</button>
         <button class="btn btn-ghost btn-sm ai-check">${L('key ও মডেল পরীক্ষা', 'Check key & models')}</button>
@@ -462,6 +462,7 @@ function render() {
     };
   }
   window.scrollTo(0, 0);
+  const v = $('#view'); v.classList.remove('view-enter'); void v.offsetWidth; v.classList.add('view-enter');
 }
 addEventListener('hashchange', render);
 $('#menu-btn').onclick = () => { $('#sidebar').classList.add('open'); $('#scrim').hidden = false; };
@@ -478,6 +479,7 @@ $('#theme-btn').onclick = () => {
 $('#install-btn').onclick = doInstall;
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (state.theme === 'system') applyTheme(); });
 applyTheme(); render();
+setTimeout(() => { const s = $('#splash'); if (s) { s.classList.add('gone'); setTimeout(() => s.remove(), 450); } }, 650);
 
 /* ---------- service worker ---------- */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

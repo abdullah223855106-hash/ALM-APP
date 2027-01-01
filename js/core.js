@@ -1,6 +1,6 @@
 // ALM-APP core: state, i18n helper, CDN library loaders, utilities.
 // Everything processes locally in the browser. No file ever leaves the device.
-export const VERSION = '1.3.1';
+export const VERSION = '1.4.0';
 export const state = {
   lang: localStorage.getItem('alm-lang') || 'bn',
   theme: localStorage.getItem('alm-theme') || 'system',

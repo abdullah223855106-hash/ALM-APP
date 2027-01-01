@@ -3,8 +3,8 @@
 //   entirely in the browser. Mode 2 (AI): user's OWN Gemini API key(s),
 //   stored only in localStorage on this device — never in code or logs.
 import {L, esc, baseName, getPdfJs, getJSZip, getTesseract, parsePages,
-        canvasToBlob, makeCanvas, loadImageFile, tick, sleep, hasBangla, errText, openPdfJs, fmtBytes} from './core.js?v=131';
-import {encodePro} from './codecs.js?v=131';
+        canvasToBlob, makeCanvas, loadImageFile, tick, sleep, hasBangla, errText, openPdfJs, fmtBytes} from './core.js?v=140';
+import {encodePro} from './codecs.js?v=140';
 
 /* ================= AI providers (device-only keys) =================
    Keys live ONLY in localStorage on this device — never in code or logs.
@@ -52,7 +52,7 @@ export function getAiProviderConfig(id) {
   return {
     id, kind: meta.kind, name: meta.name,
     keys: Array.isArray(c.keys) ? c.keys.filter(k => typeof k === 'string' && k.trim()).slice(0, 5) : [],
-    model: (c.model || meta.defaultModel || '').trim(),
+    model: (c.model == null || c.model === '' ? (meta.defaultModel || 'auto') : String(c.model)).trim() || 'auto',
     baseUrl: (c.baseUrl || meta.baseUrl || '').trim().replace(/\/+$/, ''),
     enabled: c.enabled !== false,
   };
@@ -67,7 +67,7 @@ export function saveAiProviderConfig(id, {keys, model, baseUrl, enabled} = {}) {
 }
 export function getActiveAiProviders() {
   return AI_PROVIDERS.map(p => getAiProviderConfig(p.id))
-    .filter(p => p.enabled && p.keys.length && p.model && (p.kind === 'gemini' || p.baseUrl));
+    .filter(p => p.enabled && p.keys.length && (p.kind === 'gemini' || p.baseUrl));
 }
 export function countAiKeys() {
   return getActiveAiProviders().reduce((s, p) => s + p.keys.length, 0);
@@ -81,6 +81,7 @@ function aiHttpError(providerName, status) {
   if (status === 400) return L(`${providerName}: অনুরোধ গ্রহণ হয়নি (400) — মডেলের নাম ঠিক আছে কি না দেখুন।`, `${providerName}: request rejected (400) — check the model name.`);
   if (status === 401 || status === 403) return L(`${providerName}: API key ঠিক নয় বা অনুমতি নেই।`, `${providerName}: API key invalid or not permitted.`);
   if (status === 404) return L(`${providerName}: মডেল পাওয়া যায়নি — Settings-এ মডেলের নাম বদলান।`, `${providerName}: model not found — change the model name in Settings.`);
+  if (status === 402) return L(`${providerName}: ফ্রি প্ল্যান চালু নেই / বিলিং লাগবে (402)।`, `${providerName}: free plan not active / billing required (402).`);
   if (status === 429) return L(`${providerName}: ফ্রি কোটা শেষ বা বেশি অনুরোধ (429)।`, `${providerName}: free quota exhausted or rate limited (429).`);
   return L(`${providerName}: সার্ভারে সমস্যা (${status})।`, `${providerName}: server error (${status}).`);
 }
@@ -167,7 +168,98 @@ async function callProviderOnce(prov, key, imageBlob, b64) {
   return '';
 }
 
-// One image -> Markdown with automatic failover:
+
+/* ---- AI run health memory: bad providers/keys are not retried every page,
+   identical warnings are shown once, models auto-discover on 404. ---- */
+const aiRun = {badProviders: new Map(), badKeys: new Set(), warned: new Set(),
+               discovered: new Map(), rateLimited: false, summary: []};
+export function beginAiRun() {
+  aiRun.badProviders.clear(); aiRun.badKeys.clear(); aiRun.warned.clear();
+  aiRun.discovered.clear(); aiRun.rateLimited = false; aiRun.summary = [];
+}
+export function aiRunSummary() {
+  return [...aiRun.badProviders.entries()].map(([id, reason]) => {
+    const meta = AI_PROVIDERS.find(p => p.id === id);
+    return {id, name: meta ? meta.name : id, reason};
+  });
+}
+function aiWarn(onLog, key, msg) {
+  if (aiRun.warned.has(key)) return;
+  aiRun.warned.add(key);
+  if (onLog) onLog(msg);
+}
+const VISION_RE = /(vl|vision|pixtral|llama-4|gemini|gpt-4o|claude|qwen[\d.]*-?vl|mistral-(small|medium|large)|ministral|internvl|glm-4v|kimi-vl|molmo)/i;
+function pickVisionModel(prov, models) {
+  // models: [{id, methods?, modalities?}]
+  const bad = /(embed|tts|audio|image-gen|imagen|veo|live|robotics|computer-use|aqa|rerank|moderation|whisper|guard)/i;
+  let list = models.filter(m => m.id && !bad.test(m.id));
+  if (prov.kind === 'gemini') {
+    list = list.filter(m => !m.methods || m.methods.includes('generateContent'));
+    const score = id => {
+      let s = 0;
+      if (/flash/.test(id)) s += 100;
+      if (/flash-lite/.test(id)) s -= 18;
+      if (/preview|exp/.test(id)) s -= 12;
+      if (/pro/.test(id)) s += 25;
+      const v = id.match(/gemini-(\d+(?:\.\d+)?)/);
+      if (v) s += parseFloat(v[1]) * 4;
+      return s;
+    };
+    list.sort((a, b) => score(b.id) - score(a.id));
+    return list.length ? list[0].id : '';
+  }
+  const score = m => {
+    let s = 0;
+    if (/:free$/.test(m.id)) s += 60;
+    if (m.modalities && m.modalities.includes('image')) s += 80;
+    if (VISION_RE.test(m.id)) s += 40;
+    if (/qwen/.test(m.id)) s += 8;
+    if (/gemini|flash/.test(m.id)) s += 10;
+    return s;
+  };
+  list = list.filter(m => (m.modalities && m.modalities.includes('image')) || VISION_RE.test(m.id));
+  list.sort((a, b) => score(b) - score(a));
+  return list.length ? list[0].id : '';
+}
+async function fetchProviderModels(prov, key) {
+  if (prov.kind === 'gemini') {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models',
+      {headers: {'x-goog-api-key': key}});
+    if (!res.ok) { const e = new Error(aiHttpError(prov.name, res.status)); e.status = res.status; throw e; }
+    const data = await res.json();
+    return (data.models || []).map(m => ({
+      id: String(m.name || '').replace(/^models\//, ''),
+      methods: m.supportedGenerationMethods || [],
+    })).filter(m => m.id);
+  }
+  const res = await fetch(prov.baseUrl + '/models', {headers: {'Authorization': 'Bearer ' + key}});
+  if (!res.ok) { const e = new Error(aiHttpError(prov.name, res.status)); e.status = res.status; throw e; }
+  const data = await res.json();
+  return (data.data || []).map(m => ({
+    id: m.id,
+    modalities: m.architecture?.input_modalities || m.input_modalities || null,
+  })).filter(m => m.id);
+}
+/* Discover best vision model for this key, save it, log once in Bangla. */
+async function discoverModel(prov, key, onLog) {
+  if (aiRun.discovered.has(prov.id)) return aiRun.discovered.get(prov.id);
+  const models = await fetchProviderModels(prov, key);
+  const picked = pickVisionModel(prov, models);
+  if (!picked) throw Object.assign(new Error(
+    L(`${prov.name}: ছবি-বোঝা (vision) মডেল পাওয়া যায়নি।`, `${prov.name}: no vision model found.`)), {status: 404});
+  aiRun.discovered.set(prov.id, picked);
+  prov.model = picked;
+  const cur = getAiProviderConfig(prov.id);
+  saveAiProviderConfig(prov.id, {keys: cur.keys, model: picked, baseUrl: cur.baseUrl, enabled: cur.enabled});
+  aiWarn(onLog, 'model-' + prov.id, L(
+    `ℹ️ ${prov.name}: মডেল নিজে বেছে নেওয়া হয়েছে — ${picked} (Settings-এ সেভ হয়েছে)।`,
+    `ℹ️ ${prov.name}: model auto-selected — ${picked} (saved in Settings).`));
+  return picked;
+}
+const isModelError = e => e && (e.status === 404 ||
+  (e.status === 400 && /model/i.test(errText(e))));
+
+// One image -> Markdown with automatic failover + health memory:
 // provider order -> each key -> next provider. Logs provider used (never keys).
 export async function aiTranscribe(imageBlob, {cancelled, onLog, label = ''} = {}) {
   const providers = getActiveAiProviders();
@@ -176,35 +268,90 @@ export async function aiTranscribe(imageBlob, {cancelled, onLog, label = ''} = {
   const b64 = await blobToBase64(imageBlob);
   const failures = [];
   for (const prov of providers) {
+    if (aiRun.badProviders.has(prov.id)) continue;
     for (let ki = 0; ki < prov.keys.length; ki++) {
+      const keyId = prov.id + ':' + ki;
+      if (aiRun.badKeys.has(keyId)) continue;
       if (cancelled && cancelled()) throw new Error(L('বাতিল করা হয়েছে।', 'Cancelled.'));
-      try {
-        const markdown = await callProviderOnce(prov, prov.keys[ki], imageBlob, b64);
-        if (!markdown) throw Object.assign(new Error(
-          L(`${prov.name}: কোনো লেখা ফেরত আসেনি।`, `${prov.name}: returned no text.`)), {status: 502});
-        if (onLog) onLog(L(`${label ? label + ' — ' : ''}AI সফল: ${prov.name} (${prov.model})`,
-                           `${label ? label + ' — ' : ''}AI succeeded: ${prov.name} (${prov.model})`));
-        return {markdown, provider: prov.id, providerName: prov.name, model: prov.model, keyIndex: ki};
-      } catch (e) {
-        if (cancelled && cancelled()) throw e;
-        const isNet = e instanceof TypeError ||
-          (typeof Event !== 'undefined' && e instanceof Event);
-        const msg = isNet
-          ? L(`${prov.name}: ইন্টারনেট সংযোগ পাওয়া যায়নি।`, `${prov.name}: no internet connection.`)
-          : `${prov.name}: ${errText(e)}`;
-        failures.push(msg);
-        const more = ki + 1 < prov.keys.length
-          ? L('পরের key চেষ্টা হচ্ছে…', 'trying next key…')
-          : L('পরের provider চেষ্টা হচ্ছে…', 'trying next provider…');
-        if (onLog) onLog(`⚠ ${msg} ${more}`);
-        const ra = parseFloat((e && e.retryAfter) || '');
-        await sleep(Math.min(15000, Math.max(500, (isNaN(ra) ? 0.8 : ra) * 1000)));
+      let retried429 = false, repairedModel = false;
+      for (;;) {
+        try {
+          if (!prov.model || /^auto$/i.test(prov.model))
+            await discoverModel(prov, prov.keys[ki], onLog);
+          const markdown = await callProviderOnce(prov, prov.keys[ki], imageBlob, b64);
+          if (!markdown) throw Object.assign(new Error(
+            L(`${prov.name}: কোনো লেখা ফেরত আসেনি।`, `${prov.name}: returned no text.`)), {status: 502});
+          if (onLog) onLog(L(`${label ? label + ' — ' : ''}AI সফল: ${prov.name} (${prov.model})`,
+                             `${label ? label + ' — ' : ''}AI succeeded: ${prov.name} (${prov.model})`));
+          if (aiRun.rateLimited) await sleep(700); // pace pages after any 429
+          return {markdown, provider: prov.id, providerName: prov.name, model: prov.model, keyIndex: ki};
+        } catch (e) {
+          if (cancelled && cancelled()) throw e;
+          const status = e && e.status;
+          // Model not found -> auto-discover a working vision model, retry page.
+          if (isModelError(e) && !repairedModel) {
+            repairedModel = true;
+            try {
+              aiRun.discovered.delete(prov.id);
+              await discoverModel(prov, prov.keys[ki], onLog);
+              continue;
+            } catch (de) {
+              aiRun.badProviders.set(prov.id, errText(de));
+              aiWarn(onLog, 'badprov-' + prov.id, L(
+                `⚠ ${prov.name} এই রানে বাদ দেওয়া হলো: ${errText(de)}`,
+                `⚠ ${prov.name} skipped for this run: ${errText(de)}`));
+              failures.push(`${prov.name}: ${errText(de)}`);
+              break;
+            }
+          }
+          if (status === 402) {
+            aiRun.badProviders.set(prov.id, L('ফ্রি প্ল্যান চালু নেই / বিলিং লাগবে (402)', 'free plan not active / billing required (402)'));
+            aiWarn(onLog, '402-' + prov.id, L(
+              `⚠ ${prov.name}: ফ্রি প্ল্যান চালু নেই (402) — ওই সাইটে ফ্রি প্ল্যান চালু করুন, নাহলে Settings-এ এই provider বন্ধ করে দিন। এই রানে আর চেষ্টা করা হবে না।`,
+              `⚠ ${prov.name}: free plan not active (402) — activate the free plan there or disable this provider in Settings. Skipping it for this run.`));
+            failures.push(`${prov.name}: 402`);
+            break;
+          }
+          if (status === 401 || status === 403) {
+            aiRun.badKeys.add(keyId);
+            aiWarn(onLog, 'badkey-' + keyId, L(
+              `⚠ ${prov.name}: একটি key ঠিক নয় — এই রানে সেটি বাদ।`,
+              `⚠ ${prov.name}: one key is invalid — skipped for this run.`));
+            failures.push(`${prov.name}: key invalid`);
+            break;
+          }
+          if (status === 429 && !retried429) {
+            retried429 = true;
+            aiRun.rateLimited = true;
+            const ra = parseFloat((e && e.retryAfter) || '');
+            const wait = Math.min(25000, Math.max(1500, (isNaN(ra) ? 4 : ra) * 1000));
+            aiWarn(onLog, '429wait-' + prov.id, L(
+              `⏳ ${prov.name}: রেট লিমিট (429) — ${Math.round(wait / 1000)} সেকেন্ড অপেক্ষা করে আবার চেষ্টা হচ্ছে…`,
+              `⏳ ${prov.name}: rate limited (429) — waiting ${Math.round(wait / 1000)}s and retrying…`));
+            await sleep(wait);
+            if (cancelled && cancelled()) throw new Error(L('বাতিল করা হয়েছে।', 'Cancelled.'));
+            continue;
+          }
+          const isNet = e instanceof TypeError ||
+            (typeof Event !== 'undefined' && e instanceof Event);
+          const msg = isNet
+            ? L(`${prov.name}: ইন্টারনেট সংযোগ পাওয়া যায়নি।`, `${prov.name}: no internet connection.`)
+            : errText(e);
+          failures.push(msg);
+          aiWarn(onLog, 'fail-' + prov.id + '-' + (status || msg), `⚠ ${msg} ` + L(
+            'পরের provider/key চেষ্টা হচ্ছে…', 'trying next provider/key…'));
+          if (status === 429) aiRun.rateLimited = true;
+          await sleep(600);
+          break;
+        }
       }
+      if (aiRun.badProviders.has(prov.id)) break;
     }
   }
+  const skipped = aiRunSummary().map(s => `${s.name}: ${s.reason}`).join(' | ');
   const err = new Error(L(
-    `সব AI provider/key ব্যর্থ হয়েছে (${failures.join(' | ')}) — লোকাল পদ্ধতিতে করা হচ্ছে।`,
-    `All AI providers/keys failed (${failures.join(' | ')}) — falling back to local extraction.`));
+    `সব AI provider/key ব্যর্থ হয়েছে${skipped ? ' (' + skipped + ')' : ''} — লোকাল পদ্ধতিতে করা হচ্ছে।`,
+    `All AI providers/keys failed${skipped ? ' (' + skipped + ')' : ''} — falling back to local extraction.`));
   err.code = 'AI_ALL_FAILED';
   throw err;
 }
@@ -691,12 +838,14 @@ function linesToBlocks(lines, pageW, bodySize) {
 
 async function renderPageCanvas(page, dpi) {
   const base = page.getViewport({scale: 1});
-  const vp = page.getViewport({scale: dpi / 72});
+  let scale = dpi / 72;
+  if (dpi <= 120 && base.width * scale > 1400) scale = 1400 / base.width; // AI token saver
+  const vp = page.getViewport({scale});
   const canvas = makeCanvas(vp.width, vp.height);
   const g = canvas.getContext('2d');
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({canvasContext: g, viewport: vp, background: '#ffffff'}).promise;
-  return {canvas, pageW: base.width, pageH: base.height, scale: dpi / 72};
+  return {canvas, pageW: base.width, pageH: base.height, scale};
 }
 // Render trying lower DPIs before giving up (phone memory / worker hiccups).
 async function renderWithFallback(page, dpis, onLog, label = '') {
@@ -896,6 +1045,7 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
     err.code = 'NO_KEY';
     throw err;
   }
+  if (mode === 'ai') beginAiRun();
   const pages = new Array(indices.length);
   const report = {pages: indices.length, totalPages: total, ocrPages: [], aiPages: 0,
                   fallbackPages: [], tables: 0, images: 0, aiProviders: {}, mode,
@@ -910,9 +1060,9 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
     try {
       if (mode === 'ai') {
         try {
-          const {canvas, pageW, pageH} = await renderWithFallback(page, [150, 120, 96], m => ctx?.log?.(m), label);
+          const {canvas, pageW, pageH} = await renderWithFallback(page, [120, 100, 84], m => ctx?.log?.(m), label);
           let blob;
-          try { blob = await canvasJpeg(canvas, 0.87); }
+          try { blob = await canvasJpeg(canvas, 0.82); }
           finally { canvas.width = canvas.height = 0; }
           const {markdown, providerName} = await aiTranscribe(blob, {
             cancelled: ctx?.cancelled, onLog: m => ctx?.log?.(m), label,
@@ -959,8 +1109,16 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
       await tick();
     }
   };
-  if (mode === 'ai') await runPool(indices, 2, doPage);
+  if (mode === 'ai') await runPool(indices, 1, doPage);
   else for (let s = 0; s < indices.length; s++) await doPage(indices[s], s);
+  if (mode === 'ai') {
+    report.aiSkipped = aiRunSummary();
+    const byProv = Object.entries(report.aiProviders).map(([n, c]) => `${n} ${c}`).join(', ');
+    ctx?.log?.(L(`ℹ️ AI সারসংক্ষেপ: ${report.aiPages} পৃষ্ঠা AI দিয়ে${byProv ? ' (' + byProv + ')' : ''}` +
+      (report.aiSkipped.length ? ` · বাদ: ${report.aiSkipped.map(s => s.name + ' — ' + s.reason).join('; ')}` : ''),
+      `ℹ️ AI summary: ${report.aiPages} page(s) via AI${byProv ? ' (' + byProv + ')' : ''}` +
+      (report.aiSkipped.length ? ` · skipped: ${report.aiSkipped.map(s => s.name + ' — ' + s.reason).join('; ')}` : '')));
+  }
   ctx?.progress?.(96, L('Word ফাইল তৈরি হচ্ছে…', 'Building Word file…'));
   const blob = await buildDocx(pages, {title: baseName(file.name), pageBreaks});
   const stats = docxStats(pages);
@@ -980,6 +1138,7 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
   const modeName = mode === 'ai' ? 'AI' : 'Pro Local (OCR)';
   ctx?.log?.(L(`শুরু: ছবি → Word · মোড ${modeName} · ${files.length}টি ছবি`,
                `Start: Image → Word · mode ${modeName} · ${files.length} image(s)`));
+  if (mode === 'ai') beginAiRun();
   const pages = new Array(files.length);
   const report = {pages: files.length, ocrPages: [], aiPages: 0, fallbackPages: [], tables: 0, images: 0, aiProviders: {}, mode,
                   diag: L(`মোড ${modeName} · ${files.length}টি ছবি`, `Mode ${modeName} · ${files.length} image(s)`)};
@@ -1016,13 +1175,13 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
     try {
       if (mode === 'ai') {
         try {
-          const scale = Math.min(1, 2000 / Math.max(width, height));
+          const scale = Math.min(1, 1400 / Math.max(width, height));
           const c = makeCanvas(width * scale, height * scale);
           const g = c.getContext('2d');
           g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
           g.drawImage(source, 0, 0, c.width, c.height);
           let blob;
-          try { blob = await canvasJpeg(c, 0.88); }
+          try { blob = await canvasJpeg(c, 0.82); }
           finally { c.width = c.height = 0; }
           const {markdown, providerName} = await aiTranscribe(blob, {
             cancelled: ctx?.cancelled, onLog: m => ctx?.log?.(m), label,
@@ -1076,8 +1235,16 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
       await tick();
     }
   };
-  if (mode === 'ai') await runPool(files, 2, doImage);
+  if (mode === 'ai') await runPool(files, 1, doImage);
   else for (let s = 0; s < files.length; s++) await doImage(files[s], s);
+  if (mode === 'ai') {
+    report.aiSkipped = aiRunSummary();
+    const byProv = Object.entries(report.aiProviders).map(([n, c]) => `${n} ${c}`).join(', ');
+    ctx?.log?.(L(`ℹ️ AI সারসংক্ষেপ: ${report.aiPages} ছবি AI দিয়ে${byProv ? ' (' + byProv + ')' : ''}` +
+      (report.aiSkipped.length ? ` · বাদ: ${report.aiSkipped.map(s => s.name + ' — ' + s.reason).join('; ')}` : ''),
+      `ℹ️ AI summary: ${report.aiPages} image(s) via AI${byProv ? ' (' + byProv + ')' : ''}` +
+      (report.aiSkipped.length ? ` · skipped: ${report.aiSkipped.map(s => s.name + ' — ' + s.reason).join('; ')}` : '')));
+  }
   ctx?.progress?.(96, L('Word ফাইল তৈরি হচ্ছে…', 'Building Word file…'));
   const title = files.length === 1 ? baseName(files[0].name) : 'ALM-APP Images to Word';
   const blob = await buildDocx(pages, {title, pageBreaks});

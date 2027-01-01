@@ -4,7 +4,7 @@
 // browser — no image ever leaves the device, no API key, no server.
 // Honest limit: a 50x size cut of a photo cannot be lossless (information
 // theory). The goal here is maximum *perceived* quality at the target size.
-import {L, makeCanvas, canvasToBlob, tick} from './core.js?v=131';
+import {L, makeCanvas, canvasToBlob, tick} from './core.js?v=140';
 
 const ENCODERS = {
   jpg:  {label: 'MozJPEG', mime: 'image/jpeg',
