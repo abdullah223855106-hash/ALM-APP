@@ -1,8 +1,9 @@
 // ALM-APP shell: router, dashboard, tool-page framework, settings/about, PWA.
-import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=120';
-import {PDF_TOOLS} from './tools-pdf.js?v=120';
-import {IMAGE_TOOLS} from './tools-image.js?v=120';
-import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=120';
+import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=130';
+import {PDF_TOOLS} from './tools-pdf.js?v=130';
+import {IMAGE_TOOLS} from './tools-image.js?v=130';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=130';
+import {AI_PROVIDERS, getAiProviderConfig, saveAiProviderConfig, checkProviderModels} from './pdf2word.js?v=130';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -269,6 +270,15 @@ function settingsPage() {
       <button class="btn btn-ghost" id="set-install">⬇ ${L('অ্যাপ ইনস্টল করুন', 'Install app')}</button>
     </div>
   </div>
+  <div class="card"><h2 style="font-size:1.1rem;margin-bottom:8px">🤖 ${L('AI API (ঐচ্ছিক) — একাধিক provider', 'AI API (optional) — multiple providers')}</h2>
+    <p class="hint">${L('PDF/ছবি থেকে Word-এর AI মোডের জন্য। যতগুলো provider-এর key দেবেন, একটির ফ্রি কোটা শেষ হলে নিজে থেকেই পরের key/provider চলবে (Gemini → Groq → OpenRouter → Custom)। key অ্যাপের কোডে নেই — শুধু এই ফোনের ব্রাউজারেই (localStorage) থাকে। তবে AI মোডে পৃষ্ঠার ছবি ওই provider-এর সার্ভারে যাবে এবং ফ্রি টিয়ারে তারা তা দেখতে পারে — গোপন নথিতে Pro Local মোড ব্যবহার করুন।',
+      'For AI mode in PDF/Image to Word. Add keys for several providers: when one free quota ends, the next key/provider is used automatically (Gemini → Groq → OpenRouter → Custom). Keys are not in the app code — they stay only in this phone\'s browser (localStorage). But in AI mode page images go to that provider\'s server and on free tiers they may view them — use Pro Local for private documents.')}</p>
+    <div id="ai-providers"></div>
+    <div class="run-row">
+      <button class="btn" id="ai-save-all">${L('সব AI সেটিংস সেভ করুন', 'Save all AI settings')}</button>
+    </div>
+    <div id="ai-status" class="hint" style="margin-top:8px"></div>
+  </div>
   <div class="card"><h2 style="font-size:1.1rem;margin-bottom:8px">${L('স্টোরেজ ও ক্যাশ', 'Storage & cache')}</h2>
     <div id="storage-info" class="hint">${L('তথ্য আনা হচ্ছে…', 'Loading…')}</div>
     <button class="btn btn-danger" id="clear-cache">${L('ক্যাশ পরিষ্কার করুন', 'Clear cache')}</button>
@@ -288,6 +298,77 @@ function settingsPage() {
     toast(L('সেটিংস সংরক্ষিত হয়েছে।', 'Settings saved.'));
   };
   $('#set-install').onclick = doInstall;
+  const aiStatus = $('#ai-status');
+  const aiSay = (msg) => { aiStatus.textContent = msg; };
+  const provBox = $('#ai-providers');
+  provBox.innerHTML = AI_PROVIDERS.map(meta => {
+    const c = getAiProviderConfig(meta.id);
+    const steps = state.lang === 'bn' ? meta.keySteps.bn : meta.keySteps.en;
+    return `<div class="card" style="margin:12px 0;padding:14px" data-prov="${meta.id}">
+      <label class="check"><input type="checkbox" class="ai-enabled" ${c.enabled ? 'checked' : ''}>
+        <span><b>${meta.name}</b>${c.keys.length ? ` — ✅ ${c.keys.length} ${L('টি key সেভ আছে', 'key(s) saved')}` : ''}</span></label>
+      <p class="hint">${meta.keyUrl ? `<a href="${meta.keyUrl}" target="_blank" rel="noopener">${meta.keyUrl.replace('https://', '')}</a> — ` : ''}${steps}</p>
+      ${meta.id === 'custom' ? `<label class="field"><span>Base URL</span>
+        <input type="text" class="ai-base" autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder="https://api.example.com/v1" value="${esc(c.baseUrl)}"></label>` : ''}
+      <label class="field"><span>${L('API key (এক লাইনে একটি, সর্বোচ্চ ৫টি)', 'API keys (one per line, max 5)')}</span>
+        <textarea class="ai-keys" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder="${L('এখানে key বসান…', 'Paste keys here…')}" style="-webkit-text-security:disc">${esc(c.keys.join('\n'))}</textarea></label>
+      <label class="field"><span>${L('মডেলের নাম', 'Model name')}</span>
+        <input type="text" class="ai-model" autocomplete="off" autocapitalize="off" spellcheck="false"
+          value="${esc(c.model)}" placeholder="${esc(meta.defaultModel)}"></label>
+      <div class="run-row">
+        <button class="btn btn-ghost btn-sm ai-show">${L('দেখুন/লুকান', 'Show/hide')}</button>
+        <button class="btn btn-ghost btn-sm ai-check">${L('key ও মডেল পরীক্ষা', 'Check key & models')}</button>
+        <button class="btn btn-danger btn-sm ai-delete">${L('key মুছুন', 'Delete keys')}</button>
+      </div>
+      <div class="hint ai-prov-status" style="margin-top:6px"></div>
+    </div>`;
+  }).join('');
+  const readProv = (box) => ({
+    keys: box.querySelector('.ai-keys').value.split('\n'),
+    model: box.querySelector('.ai-model').value,
+    baseUrl: box.querySelector('.ai-base')?.value || '',
+    enabled: box.querySelector('.ai-enabled').checked,
+  });
+  $$('#ai-providers [data-prov]').forEach(box => {
+    const id = box.dataset.prov;
+    const st = box.querySelector('.ai-prov-status');
+    box.querySelector('.ai-show').onclick = () => {
+      const ta = box.querySelector('.ai-keys');
+      ta.style.webkitTextSecurity = ta.style.webkitTextSecurity === 'none' ? 'disc' : 'none';
+    };
+    box.querySelector('.ai-delete').onclick = () => {
+      box.querySelector('.ai-keys').value = '';
+      const v = readProv(box); saveAiProviderConfig(id, {...v, keys: []});
+      st.textContent = L('এই provider-এর key মুছে ফেলা হয়েছে।', 'Keys deleted for this provider.');
+    };
+    box.querySelector('.ai-check').onclick = async () => {
+      const v = readProv(box);
+      const key = v.keys.map(k => k.trim()).filter(Boolean)[0];
+      if (!key) { st.textContent = L('আগে key বসান।', 'Paste a key first.'); return; }
+      st.textContent = L('পরীক্ষা চলছে…', 'Checking…');
+      try {
+        const models = await checkProviderModels(id, key, v.baseUrl);
+        const cur = v.model.trim();
+        st.textContent = L(`✅ key ঠিক আছে। মডেল (${models.length}টি): ${models.slice(0, 10).join(', ')}${models.length > 10 ? '…' : ''}${cur && models.length && !models.includes(cur) ? ` ⚠ বর্তমান মডেল "${cur}" তালিকায় নেই।` : ''}`,
+          `✅ Key works. Models (${models.length}): ${models.slice(0, 10).join(', ')}${models.length > 10 ? '…' : ''}${cur && models.length && !models.includes(cur) ? ` ⚠ Current model "${cur}" is not in the list.` : ''}`);
+      } catch (e) { st.textContent = '⚠️ ' + (e.message || String(e)); }
+    };
+  });
+  $('#ai-save-all').onclick = () => {
+    let total = 0;
+    $$('#ai-providers [data-prov]').forEach(box => {
+      const saved = saveAiProviderConfig(box.dataset.prov, readProv(box));
+      box.querySelector('.ai-keys').value = saved.keys.join('\n');
+      if (saved.enabled) total += saved.keys.length;
+    });
+    aiSay(total
+      ? L(`✅ মোট ${total}টি key সেভ হয়েছে — শুধু এই ফোনে। একটি শেষ হলে আরেকটি নিজে চলবে।`,
+          `✅ ${total} key(s) saved — only on this phone. Failover is automatic.`)
+      : L('কোনো key সেভ হয়নি।', 'No keys saved.'));
+    toast(L('AI সেটিংস সেভ হয়েছে।', 'AI settings saved.'));
+  };
   $('#clear-cache').onclick = async () => {
     if ('caches' in window) { for (const k of await caches.keys()) await caches.delete(k); }
     if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); for (const r of regs) await r.unregister(); }
@@ -332,7 +413,7 @@ function aboutPage() {
       `${ALL_TOOLS.length} tools: PDF convert/merge/split/organize/watermark/sign/password, target-size PDF & image compression, resize, editor, batch processing, OCR (Bangla+English) and more. Installable as a PWA; dashboard opens offline.`)}</p>
     <h2 style="font-size:1.15rem;margin:18px 0 8px">⚠️ ${L('সৎ সীমাবদ্ধতা', 'Honest limits')}</h2>
     <ul>
-      <li>${L('PDF→Word/Excel টেক্সট-ভিত্তিক — হুবহু লেআউট নয়।', 'PDF→Word/Excel is text-based, not pixel-perfect layout.')}</li>
+      <li>${L('PDF/ছবি→Word লেআউট চিনে সাজায় (শিরোনাম, টেবিল, ছবি); জটিল ম্যাগাজিন-লেআউট ও হাতের লেখা হুবহু নাও মিলতে পারে। AI মোডে নিজের ফ্রি key লাগে (Gemini/Groq/OpenRouter) এবং ছবি ওই provider-এ যায়।', 'PDF/Image→Word is layout-aware (headings, tables, images); complex magazine layouts and handwriting are approximate. AI mode needs your own free key (Gemini/Groq/OpenRouter) and sends images to that provider.')}</li>
       <li>${L('গ্রেস্কেল/কম্প্রেস-রিবিল্ডে পৃষ্ঠা ছবি হয়ে যায়, টেক্সট সিলেক্ট করা যায় না।', 'Grayscale/compress-rebuild turns pages into images; text is not selectable.')}</li>
       <li>${L('AVIF/TIFF সাপোর্ট ব্রাউজারের ওপর নির্ভর করে; না থাকলে অ্যাপ স্পষ্ট জানাবে।', 'AVIF/TIFF depends on the browser; the app says so clearly if unsupported.')}</li>
       <li>${L('OCR-এর প্রথম ব্যবহারে ভাষার ডেটা ডাউনলোড হয় (ইন্টারনেট লাগে)।', 'OCR downloads language data on first use (internet needed).')}</li>

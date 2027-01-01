@@ -1,10 +1,10 @@
-// ALM-APP pro compression engine (v1.2.0).
+// ALM-APP pro compression engine (v1.3.0).
 // WASM encoders (MozJPEG / WebP / AVIF via jSquash, lazy CDN) + intelligent
 // target-size search scored by block SSIM. Everything runs locally in the
 // browser — no image ever leaves the device, no API key, no server.
 // Honest limit: a 50x size cut of a photo cannot be lossless (information
 // theory). The goal here is maximum *perceived* quality at the target size.
-import {L, makeCanvas, canvasToBlob, tick} from './core.js?v=120';
+import {L, makeCanvas, canvasToBlob, tick} from './core.js?v=130';
 
 const ENCODERS = {
   jpg:  {label: 'MozJPEG', mime: 'image/jpeg',

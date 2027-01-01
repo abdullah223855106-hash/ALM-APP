@@ -1,8 +1,8 @@
 // ALM-APP image tools. Everything is processed locally on canvas —
 // no image ever leaves the device. Honest limits are stated in each tool.
 import {L, $, $$, esc, fmtBytes, baseName, download, toast, getJSZip, getUTIF,
-        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=120';
-import {encodePro, compressSmart, compressMaxQuality, downscaleCanvas, sharpen, blobToCanvas} from './codecs.js?v=120';
+        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=130';
+import {encodePro, compressSmart, compressMaxQuality, downscaleCanvas, sharpen, blobToCanvas} from './codecs.js?v=130';
 
 // ---------------------------------------------------------------- helpers
 const svg = inner =>
@@ -146,7 +146,7 @@ function uniqueName(name, used) {
 }
 
 // ------------------------------------------------- target-size compression
-// v1.2.0 pro engine: MozJPEG/WebP/AVIF WASM encoders + SSIM-scored search
+// v1.3.0 pro engine: MozJPEG/WebP/AVIF WASM encoders + SSIM-scored search
 // (see js/codecs.js). Kept signature for batch + single tools.
 async function compressToTarget({source, width, height, targetBytes, formatChoice = 'auto',
                                  bg = '#ffffff', mode = 'target', onProgress, cancelled, log}) {

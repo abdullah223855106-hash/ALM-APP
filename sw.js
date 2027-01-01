@@ -1,7 +1,7 @@
 // ALM-APP service worker: app-shell cache + runtime cache for pinned CDN libs.
-const VERSION = 'alm-app-v1.2.0';
-const SHELL = ['./','index.html','css/fonts.css?v=120','css/app.css?v=120','js/app.js?v=120','js/core.js?v=120',
-  'js/tools-pdf.js?v=120','js/tools-image.js?v=120','js/branding.js?v=120','js/codecs.js?v=120','manifest.webmanifest?v=120','icons/icon.svg?v=120','icons/icon-maskable.svg'];
+const VERSION = 'alm-app-v1.3.0';
+const SHELL = ['./','index.html','css/fonts.css?v=130','css/app.css?v=130','js/app.js?v=130','js/core.js?v=130',
+  'js/tools-pdf.js?v=130','js/tools-image.js?v=130','js/branding.js?v=130','js/codecs.js?v=130','js/pdf2word.js?v=130','manifest.webmanifest?v=130','icons/icon.svg?v=130','icons/icon-maskable.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

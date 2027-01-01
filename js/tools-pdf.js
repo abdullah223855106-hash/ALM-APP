@@ -1,6 +1,7 @@
 // ALM-APP PDF tools. All processing is local in the browser.
-import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=120';
-import {encodePro} from './codecs.js?v=120';
+import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=130';
+import {encodePro} from './codecs.js?v=130';
+import {convertPdfToWord, convertImagesToWord, countAiKeys, getActiveAiProviders} from './pdf2word.js?v=130';
 
 /* ---------- icons ---------- */
 const svg=inner=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
@@ -881,54 +882,93 @@ const pdfToHtmlTool={id:'pdf-to-html',cat:'convert',icon:I.html,
   ctx.addDownload(new Blob([html],{type:'text/html;charset=utf-8'}),`${baseName(file.name)}.html`);
   ctx.progress(100,L('শেষ','Done'));}};
 
-const xmlEsc=s=>esc(s);
+const wordModeOpts=(L,prefix)=>`
+  ${fld(L('রূপান্তরের ধরন','Conversion mode'),seg(prefix+'-mode',[
+    ['local',L('Pro Local (ফ্রি, প্রাইভেট)','Pro Local (free, private)'),1],
+    ['ai',L('AI (Gemini/Groq/OpenRouter)','AI (Gemini/Groq/OpenRouter)')],
+    ['ocr',L('OCR জোর করে','Force OCR')]]))}
+  <div id="${prefix}-ai-note" class="hint" hidden></div>`;
+function wordModeInit(prefix){
+ return (root)=>{
+  const note=document.getElementById(prefix+'-ai-note');
+  const update=()=>{
+   const mode=document.querySelector(`input[name="${prefix}-mode"]:checked`)?.value||'local';
+   if(!note)return;
+   if(mode!=='ai'){note.hidden=true;note.innerHTML='';return;}
+   note.hidden=false;
+   const provs=getActiveAiProviders();
+   const n=countAiKeys();
+   note.innerHTML=n
+    ? L(`✅ ${provs.map(p=>p.name).join(' → ')} — মোট ${n}টি key সেভ করা আছে। একটির কোটা শেষ হলে নিজে থেকেই পরের key/provider চলবে। AI মোডে পৃষ্ঠার ছবি ওই provider-এর সার্ভারে যাবে।`,
+        `✅ ${provs.map(p=>p.name).join(' → ')} — ${n} key(s) saved. When one quota ends, the next key/provider is used automatically. In AI mode page images go to that provider's server.`)
+    : L(`AI মোডের জন্য ফ্রি API key লাগবে — <a href="#/settings">Settings-এ key বসান</a> (Gemini, Groq, OpenRouter — যতগুলো দেবেন, একটি শেষ হলে আরেকটি চলবে)। key শুধু আপনার ফোনেই থাকবে। অথবা Pro Local মোড ব্যবহার করুন — key ছাড়াই চলবে।`,
+        `AI mode needs a free API key — <a href="#/settings">add keys in Settings</a> (Gemini, Groq, OpenRouter — add several and failover is automatic). Keys stay only on your phone. Or use Pro Local mode — no key needed.`);
+  };
+  document.querySelectorAll(`input[name="${prefix}-mode"]`).forEach(r=>r.addEventListener('change',update));
+  update();
+ };
+}
+function wordReport(ctx,r,unit){
+ const rep=r.report,st=r.stats;
+ ctx.addStat(`<b>${L('রিপোর্ট','Report')}:</b> ${rep.pages} ${unit} · ${st.paragraphs} ${L('অনুচ্ছেদ','paragraphs')} · `+
+  `${st.headings} ${L('শিরোনাম','headings')} · ${st.tables} ${L('টেবিল','tables')} · ${st.images} ${L('ছবি','images')}`+
+  (rep.aiPages?` · ${rep.aiPages} ${L('AI পৃষ্ঠা','AI pages')}${rep.aiProviders&&Object.keys(rep.aiProviders).length?' ('+Object.entries(rep.aiProviders).map(([k,v])=>k+': '+v).join(', ')+')':''}`:'')+
+  (rep.ocrPages.length?` · OCR: ${rep.ocrPages.join(', ')}`:'')+
+  (rep.fallbackPages.length?` · ${L('লোকালে ফিরেছে','local fallback')}: ${rep.fallbackPages.join(', ')}`:''));
+ if(r.previewText.trim())textPreview(ctx,r.previewText.slice(0,30000));
+}
 const pdfToWordTool={id:'pdf-to-word',cat:'convert',icon:I.word,
  title:{bn:'PDF থেকে Word',en:'PDF to Word'},
- desc:{bn:'সম্পাদনাযোগ্য .docx ফাইল বানান',en:'Create an editable .docx file'},
+ desc:{bn:'লেআউটসহ Word — শিরোনাম, টেবিল, ছবি, বাংলা; বড় ফাইলও চলবে',en:'Layout-aware Word — headings, tables, images, Bangla; big files OK'},
  accept:'application/pdf,.pdf',multiple:false,
- options:L=>hintP(L('লেখাভিত্তিক সাজানো হয় — ছবি ও জটিল টেবিল হুবহু আসবে না। স্ক্যান করা PDF-এ আগে OCR করুন।','Text-based layout — images and complex tables are not reproduced exactly. Run OCR first for scanned PDFs.')),
+ options:L=>`
+  ${wordModeOpts(L,'pw')}
+  ${pagesFld(L,'pw-pages',L('বড় ফাইলে অংশে অংশে করলে ফোনে হালকা হবে।','For big files, converting in parts is lighter on the phone.'))}
+  ${checkBox('pw-breaks',L('প্রতি PDF পৃষ্ঠায় Word-এ পৃষ্ঠা ভাঙুন','Page break between PDF pages'),true)}
+  ${checkBox('pw-images',L('PDF-এর ছবি Word-এ রাখুন','Keep PDF images in Word'),true)}
+  ${hintP(L('Pro Local: শিরোনাম, বোল্ড, লিস্ট, টেবিল, ছবি ও কলাম চিনে সাজানো হয়; স্ক্যান করা পৃষ্ঠায় নিজে থেকেই OCR (বাংলা+ইংরেজি) চলবে। সব কাজ ফোনেই হয়, ফাইল কোথাও যায় না। AI মোড: সবচেয়ে ভালো মান; Gemini/Groq/OpenRouter-এর key দিলে একটির কোটা শেষ হলে আরেকটি নিজে চলবে, তবে পৃষ্ঠার ছবি ওই provider-এ যাবে এবং ইন্টারনেট লাগবে। জটিল ম্যাগাজিন-লেআউট হুবহু নাও মিলতে পারে।',
+   'Pro Local detects headings, bold, lists, tables, images and columns; scanned pages auto-OCR (Bangla+English). Everything stays on your phone. AI mode gives the best quality; add Gemini/Groq/OpenRouter keys for automatic failover, but page images go to that provider and internet is needed. Complex magazine layouts are approximate.'))}`,
+ init:wordModeInit('pw'),
  async run(ctx){need(ctx);const file=ctx.files[0];
-  const{pages}=await extractText(ctx,file);
-  const sizes=pages.flatMap(p=>p.lines.map(l=>l.size)).sort((a,b)=>a-b);
-  const median=sizes.length?sizes[Math.floor(sizes.length/2)]:11;
-  const para=(text,size,heading)=>`<w:p>${heading?'<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>':''}`+
-   `<w:r><w:rPr>${heading?'<w:b/>':''}<w:sz w:val="${Math.round(Math.min(36,Math.max(18,size*2)))}"/></w:rPr>`+
-   `<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r></w:p>`;
-  const body=pages.map((p,i)=>(i?'<w:p><w:r><w:br w:type="page"/></w:r></w:p>':'')+
-   p.lines.map(l=>para(l.text,l.size,l.size>=Math.max(15,median*1.45))).join('')).join('');
-  const documentXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-   `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}`+
-   `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>`;
-  const stylesXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-   `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">`+
-   `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>`+
-   `<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:style>`+
-   `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>`+
-   `<w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr>`+
-   `<w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="0B6B57"/></w:rPr></w:style></w:styles>`;
-  const contentTypes=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-   `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`+
-   `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`+
-   `<Default Extension="xml" ContentType="application/xml"/>`+
-   `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>`+
-   `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
-  const rels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-   `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`+
-   `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
-  const docRels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-   `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`+
-   `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
-  const JSZip=await getJSZip();const zip=new JSZip();
-  zip.file('[Content_Types].xml',contentTypes);
-  zip.file('_rels/.rels',rels);
-  zip.file('word/document.xml',documentXml);
-  zip.file('word/styles.xml',stylesXml);
-  zip.file('word/_rels/document.xml.rels',docRels);
-  const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-  const allText=pages.map(p=>p.text).join('\n');
-  if(allText.trim())textPreview(ctx,allText.slice(0,20000));
-  else ctx.log(L('কোনো লেখা পাওয়া যায়নি — স্ক্যান করা PDF হলে আগে OCR করুন।','No text found — run OCR first for scanned PDFs.'));
-  ctx.addDownload(blob,`${baseName(file.name)}.docx`);stat(ctx,file.size,blob.size);
+  const mode=ctx.radio('pw-mode')||'local';
+  let r;
+  try{
+   r=await convertPdfToWord(ctx,file,{mode,pageRange:ctx.opt('pw-pages'),
+    pageBreaks:ctx.checked('pw-breaks'),includeImages:ctx.checked('pw-images')});
+  }catch(e){
+   if(e.code==='NO_KEY')throw new Error(L('AI মোডের জন্য আগে Settings-এ ফ্রি API key বসান (Gemini/Groq/OpenRouter), অথবা Pro Local মোড বেছে নিন — key ছাড়াই চলবে।',
+    'For AI mode, add a free API key in Settings first (Gemini/Groq/OpenRouter), or choose Pro Local mode — no key needed.'));
+   throw e;
+  }
+  ctx.addDownload(r.blob,`${baseName(file.name)}.docx`);stat(ctx,file.size,r.blob.size);
+  wordReport(ctx,r,L('পৃষ্ঠা','pages'));
+  ctx.progress(100,L('শেষ','Done'));}};
+
+const imageToWordTool={id:'image-to-word',cat:'convert',icon:I.word,
+ title:{bn:'ছবি থেকে Word',en:'Image to Word'},
+ desc:{bn:'JPG/PNG ছবি থেকে সম্পাদনাযোগ্য Word — OCR বা AI',en:'Editable Word from JPG/PNG images — OCR or AI'},
+ accept:'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp',multiple:true,
+ options:L=>`
+  ${wordModeOpts(L,'iw')}
+  ${checkBox('iw-embed',L('আসল ছবিটাও Word-এ রাখুন','Also embed the original image'))}
+  ${checkBox('iw-breaks',L('প্রতি ছবিতে পৃষ্ঠা ভাঙুন','Page break between images'),true)}
+  ${hintP(L('একসঙ্গে অনেক ছবি দেওয়া যাবে — প্রতি ছবি এক পৃষ্ঠা হবে। Pro Local মোডে OCR (বাংলা+ইংরেজি) দিয়ে লেখা তোলা হয়; AI মোডে (Gemini/Groq/OpenRouter) টেবিলসহ সবচেয়ে ভালো মান পাওয়া যায়, তবে ছবি ওই provider-এ যাবে।',
+   'Add many images at once — each becomes a page. Pro Local uses OCR (Bangla+English); AI mode (Gemini/Groq/OpenRouter) gives the best quality including tables, but images go to that provider.'))}`,
+ init:wordModeInit('iw'),
+ async run(ctx){need(ctx);
+  const mode=ctx.radio('iw-mode')==='ocr'?'local':(ctx.radio('iw-mode')||'local');
+  let r;
+  try{
+   r=await convertImagesToWord(ctx,ctx.files,{mode,
+    pageBreaks:ctx.checked('iw-breaks'),embedOriginal:ctx.checked('iw-embed')});
+  }catch(e){
+   if(e.code==='NO_KEY')throw new Error(L('AI মোডের জন্য আগে Settings-এ ফ্রি API key বসান (Gemini/Groq/OpenRouter), অথবা Pro Local মোড বেছে নিন — key ছাড়াই চলবে।',
+    'For AI mode, add a free API key in Settings first (Gemini/Groq/OpenRouter), or choose Pro Local mode — no key needed.'));
+   throw e;
+  }
+  const name=ctx.files.length===1?`${baseName(ctx.files[0].name)}.docx`:'ALM-APP-images-to-word.docx';
+  ctx.addDownload(r.blob,name);
+  wordReport(ctx,r,L('ছবি','images'));
   ctx.progress(100,L('শেষ','Done'));}};
 
 const pdfToExcelTool={id:'pdf-to-excel',cat:'convert',icon:I.excel,
@@ -1193,6 +1233,6 @@ export const PDF_TOOLS=[
  pdfToImage,imagesToPdf,mergeTool,splitTool,organizeTool,rotateTool,cropTool,
  pageNumbersTool,watermarkTool,addTextTool,addImageTool,signatureTool,
  grayscaleTool,flattenTool,metadataTool,compareTool,protectTool,unlockTool,repairTool,
- pdfToTextTool,pdfToHtmlTool,pdfToWordTool,pdfToExcelTool,ocrTool,
+ pdfToTextTool,pdfToHtmlTool,pdfToWordTool,imageToWordTool,pdfToExcelTool,ocrTool,
  pdfCompressTool,batchPdfTool,
 ];
