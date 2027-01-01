@@ -1,8 +1,8 @@
 // ALM-APP shell: router, dashboard, tool-page framework, settings/about, PWA.
-import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=110';
-import {PDF_TOOLS} from './tools-pdf.js?v=110';
-import {IMAGE_TOOLS} from './tools-image.js?v=110';
-import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=110';
+import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=120';
+import {PDF_TOOLS} from './tools-pdf.js?v=120';
+import {IMAGE_TOOLS} from './tools-image.js?v=120';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=120';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',

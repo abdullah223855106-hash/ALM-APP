@@ -1,5 +1,6 @@
 // ALM-APP PDF tools. All processing is local in the browser.
-import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=110';
+import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=120';
+import {encodePro} from './codecs.js?v=120';
 
 /* ---------- icons ---------- */
 const svg=inner=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
@@ -83,7 +84,7 @@ async function renderPage(doc,idx,{dpi=150,scale=null,bg='#ffffff',grayscale=fal
  return{canvas,pageW:base.width,pageH:base.height};}
 async function buildFromCanvases(PDFLib,canvases,sizes,quality,meta=null){
  const doc=await PDFLib.PDFDocument.create();
- for(let i=0;i<canvases.length;i++){const blob=await canvasToBlob(canvases[i],'image/jpeg',quality);
+ for(let i=0;i<canvases.length;i++){const{blob}=await encodePro(canvases[i],'jpg',quality,{effort:2,pdfSafe:true});
   const img=await doc.embedJpg(await blob.arrayBuffer());
   const page=doc.addPage([sizes[i][0],sizes[i][1]]);page.drawImage(img,{x:0,y:0,width:sizes[i][0],height:sizes[i][1]});}
  if(meta){if(meta.strip){doc.setTitle('');doc.setAuthor('');doc.setSubject('');doc.setKeywords([]);doc.setCreator('');doc.setProducer('ALM-APP');}
@@ -168,7 +169,7 @@ const pdfToImage={id:'pdf-to-image',cat:'pdf',icon:I.image,
  desc:{bn:'প্রতিটি পৃষ্ঠাকে JPG/PNG/WEBP ছবি বানান',en:'Turn each page into a JPG/PNG/WEBP image'},
  accept:'application/pdf,.pdf',multiple:false,
  options:L=>`
-  <div class="row2">${fld(L('ফরম্যাট','Format'),sel('p2i-fmt',[['jpg','JPG',1],['png','PNG'],['webp','WEBP']]))}
+  <div class="row2">${fld(L('ফরম্যাট','Format'),sel('p2i-fmt',[['jpg','JPG (MozJPEG)',1],['png','PNG'],['webp','WEBP'],['avif','AVIF']]))}
   ${fld(L('পেছনের রঙ','Background'),`<input id="p2i-bg" type="color" value="#ffffff">`)}</div>
   ${pagesFld(L,'p2i-pages')}
   ${rangeField(L,'p2i-dpi','DPI',72,600,200)}
@@ -182,9 +183,8 @@ const pdfToImage={id:'pdf-to-image',cat:'pdf',icon:I.image,
   const idx=parsePages(ctx.opt('p2i-pages'),total);const entries=[];const previews=[];
   for(let k=0;k<idx.length;k++){check(ctx);
    const{canvas}=await renderPage(doc,idx[k],{dpi,bg:ctx.opt('p2i-bg')||'#ffffff'});
-   const blob=await canvasToBlob(canvas,mime,q);
-   if(blob.type&&blob.type!==mime)
-    throw new Error(L(`এই ব্রাউজারে ${fmt.toUpperCase()} তৈরি করা যায় না — JPG বা PNG বেছে নিন।`,`This browser cannot encode ${fmt.toUpperCase()} — choose JPG or PNG.`));
+   const blob=fmt==='png'?await canvasToBlob(canvas,'image/png')
+    :(await encodePro(canvas,fmt,q,{bg:ctx.opt('p2i-bg')||'#ffffff',effort:2})).blob;
    const name=`${baseName(file.name)}-page-${idx[k]+1}.${fmt}`;
    entries.push({name,data:blob});
    if(previews.length<48)previews.push({name,url:URL.createObjectURL(blob)});
@@ -207,7 +207,8 @@ async function embedImageFile(doc,PDFLib,file){
  const canvas=makeCanvas(width*scale,height*scale);
  canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);
  const isPng=/png|webp|gif/i.test(file.type)||/\.(png|webp|gif)$/i.test(file.name);
- const blob=await canvasToBlob(canvas,isPng?'image/png':'image/jpeg',0.92);
+ const blob=isPng?await canvasToBlob(canvas,'image/png')
+  :(await encodePro(canvas,'jpg',embedImageFile.quality||0.92,{effort:2,pdfSafe:true})).blob;
  const img=isPng?await doc.embedPng(await blob.arrayBuffer()):await doc.embedJpg(await blob.arrayBuffer());
  return{img,width,height};}
 const imagesToPdf={id:'images-to-pdf',cat:'pdf',icon:I.images,
@@ -226,9 +227,10 @@ const imagesToPdf={id:'images-to-pdf',cat:'pdf',icon:I.images,
   ${fld(L('পেছনের রঙ','Background'),`<input id="imgpdf-bg" type="color" value="#ffffff">`)}</div>
   <div class="row2">${fld(L('উপরের লেখা (Header)','Header text'),txt('imgpdf-header'))}
   ${fld(L('নিচের লেখা (Footer)','Footer text'),txt('imgpdf-footer'))}</div>
+  ${rangeField(L,'imgpdf-q',L('ছবির মান (MozJPEG)','Image quality (MozJPEG)'),40,100,92,'%')}
   ${checkBox('imgpdf-pageno',L('পৃষ্ঠা নম্বর যোগ করুন','Add page numbers'))}`,
  init(root,ctx){initSync(root);renderOrder(root,'imgpdf-list',imgOrder,ctx,true);},
- async run(ctx){need(ctx);const files=syncOrder(imgOrder,ctx.files);
+ async run(ctx){embedImageFile.quality=Math.min(100,Math.max(40,ctx.num('imgpdf-q',92)))/100;need(ctx);const files=syncOrder(imgOrder,ctx.files);
   if(!files.length)throw new Error(L('কোনো ছবি বেছে নেওয়া হয়নি।','No images selected.'));
   const PDFLib=await getPdfLib();const doc=await PDFLib.PDFDocument.create();
   const per=+ctx.opt('imgpdf-per')||1;const orient=ctx.radio('imgpdf-orient')||'auto';
@@ -992,6 +994,32 @@ async function losslessSave(file,strip){
  if(strip){doc.setTitle('');doc.setAuthor('');doc.setSubject('');doc.setKeywords([]);
   doc.setCreator('');doc.setProducer('ALM-APP');}
  return saveBlob(doc,{useObjectStreams:true});}
+async function pageKinds(jsDoc,total){
+ // Classify pages: text/vector pages keep their vector form (crisp text,
+ // selectable); image/scan pages get MozJPEG re-encoding.
+ const kinds=[];
+ for(let i=0;i<total;i++){
+  try{
+   const page=await jsDoc.getPage(i+1);
+   const tc=await page.getTextContent();
+   const chars=tc.items.reduce((s,it)=>s+(it.str?it.str.trim().length:0),0);
+   let images=0;
+   try{const ops=await page.getOperatorList();
+    const OPS=jsDoc._pdfInfo?null:null;
+    for(const fn of ops.fnArray){if(fn===85||fn===86||fn===87)images++;} // paintImageXObject etc.
+   }catch(e){}
+   kinds.push(chars>350&&images<=2?'text':'image');
+   if(page.cleanup)page.cleanup();
+  }catch(e){kinds.push('image');}
+ }
+ return kinds;}
+function isGrayish(canvas){
+ try{const c=makeCanvas(64,Math.max(8,Math.round(64*canvas.height/canvas.width)));
+  const x=c.getContext('2d');x.drawImage(canvas,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height).data;let sat=0,n=0;
+  for(let i=0;i<d.length;i+=16){const mx=Math.max(d[i],d[i+1],d[i+2]),mn=Math.min(d[i],d[i+1],d[i+2]);
+   sat+=(mx-mn)/255;n++;}
+  return n&&sat/n<0.035;}catch(e){return false;}}
 async function compressCore(ctx,file,{dpi,quality,targetBytes=0,strip=false,losslessOnly=false,onProg=null}={}){
  const prog=(p,label)=>{if(onProg)onProg(p,label);else ctx.progress(p,label);};
  let lossless=null,meta={strip};
@@ -1000,32 +1028,64 @@ async function compressCore(ctx,file,{dpi,quality,targetBytes=0,strip=false,loss
  try{lossless=await losslessSave(file,strip);}catch(e){
   ctx.log(L('সরাসরি পুনঃসেভ করা যায়নি (এনক্রিপ্ট করা হতে পারে)।','Direct re-save failed (the file may be encrypted).'));}
  if(losslessOnly){if(!lossless)throw new Error(L('এই ফাইলটি পুনঃসেভ করা যায়নি।','This file could not be re-saved.'));
-  return{blob:lossless,method:'lossless',targetMet:!targetBytes||lossless.size<=targetBytes};}
+  return{blob:lossless,method:'lossless',targetMet:!targetBytes||lossless.size<=targetBytes,
+   strategy:L('মান না কমিয়ে পুনঃসেভ (লসলেস)','Lossless re-save')};}
  if(targetBytes&&lossless&&lossless.size<=targetBytes)
-  return{blob:lossless,method:'lossless',targetMet:true};
+  return{blob:lossless,method:'lossless',targetMet:true,
+   strategy:L('মান না কমিয়ে পুনঃসেভেই টার্গেট হয়েছে','Target reached losslessly')};
  const PDFLib=await getPdfLib();const{doc:jsDoc}=await pdfJsDoc(file);
  const total=jsDoc.numPages;warnLarge(ctx,file,total);
- let curDpi=dpi,best=null,bestUnder=null,attempts=0;
- const evaluate=async(canvases,sizes,q)=>{
-  const blob=await buildFromCanvases(PDFLib,canvases,sizes,q,meta);attempts++;
-  const cand={blob,method:'render',dpi:curDpi,q};
+ const kinds=await pageKinds(jsDoc,total);
+ const textPages=kinds.filter(k=>k==='text').length;
+ // Hybrid assembly: copied vector text pages + MozJPEG image pages.
+ async function buildHybrid(canvases,sizes,q,useText){
+  const doc=await PDFLib.PDFDocument.create();
+  let src=null;
+  if(useText&&textPages){try{src=(await pdfLibDoc(file)).doc;}catch(e){src=null;}}
+  const copied={};
+  if(src){const idx=kinds.map((k,i)=>k==='text'?i:-1).filter(i=>i>=0);
+   try{const pages=await doc.copyPages(src,idx);idx.forEach((pi,j)=>copied[pi]=pages[j]);}
+   catch(e){for(const k in copied)delete copied[k];}}
+  for(let i=0;i<total;i++){
+   if(copied[i]){doc.addPage(copied[i]);continue;}
+   const{blob}=await encodePro(canvases[i],'jpg',q,{effort:2,pdfSafe:true});
+   const img=await doc.embedJpg(await blob.arrayBuffer());
+   const page=doc.addPage([sizes[i][0],sizes[i][1]]);
+   page.drawImage(img,{x:0,y:0,width:sizes[i][0],height:sizes[i][1]});}
+  if(meta.strip){doc.setTitle('');doc.setAuthor('');doc.setSubject('');doc.setKeywords([]);
+   doc.setCreator('');doc.setProducer('ALM-APP');}
+  else{if(meta.title)doc.setTitle(meta.title);if(meta.author)doc.setAuthor(meta.author);}
+  return saveBlob(doc,{useObjectStreams:true});}
+ async function renderAll(curDpi){
+  const canvases=[],sizes=[];
+  for(let i=0;i<total;i++){check(ctx);
+   const r=await renderPage(jsDoc,i,{dpi:curDpi});
+   if(kinds[i]==='image'&&isGrayish(r.canvas))grayCanvas(r.canvas);
+   canvases.push(r.canvas);sizes.push([r.pageW,r.pageH]);
+   prog(Math.round((i+1)/total*40),L(`পৃষ্ঠা ${i+1}/${total} (${curDpi} DPI)`,`Page ${i+1}/${total} (${curDpi} DPI)`));
+   await tick();}
+  return{canvases,sizes};}
+ let curDpi=dpi,best=null,bestUnder=null;
+ const evaluate=async(canvases,sizes,q,useText)=>{
+  const blob=await buildHybrid(canvases,sizes,q,useText);
+  const cand={blob,method:'render',dpi:curDpi,q,useText:useText&&textPages>0};
   if(!best||blob.size<best.blob.size)best=cand;
   if(targetBytes&&blob.size<=targetBytes&&(!bestUnder||blob.size>bestUnder.blob.size))bestUnder=cand;
   return cand;};
  for(let level=0;level<6;level++){check(ctx);
-  const canvases=[],sizes=[];
-  for(let i=0;i<total;i++){check(ctx);
-   const r=await renderPage(jsDoc,i,{dpi:curDpi});
-   canvases.push(r.canvas);sizes.push([r.pageW,r.pageH]);
-   prog(Math.round((i+1)/total*40),L(`পৃষ্ঠা ${i+1}/${total} (${curDpi} DPI)`,`Page ${i+1}/${total} (${curDpi} DPI)`));
-   await tick();}
-  if(!targetBytes){await evaluate(canvases,sizes,quality);canvases.length=0;break;}
-  const first=await evaluate(canvases,sizes,0.95);
+  const{canvases,sizes}=await renderAll(curDpi);
+  if(!targetBytes){await evaluate(canvases,sizes,quality,true);canvases.length=0;break;}
+  // Try hybrid first; if copied text pages alone bust the budget, render all.
+  let useText=textPages>0;
+  let first=await evaluate(canvases,sizes,0.92,useText);
+  if(useText&&first.blob.size>targetBytes*1.6){
+   const alt=await evaluate(canvases,sizes,0.92,false);
+   if(alt.blob.size<first.blob.size){first=alt;useText=false;}}
   prog(70,L('আকার মেলানো হচ্ছে…','Fitting target size…'));
   if(first.blob.size>targetBytes){
-   let lo=0.22,hi=0.95;
-   for(let it=0;it<5&&attempts<22;it++){check(ctx);
-    const q=(lo+hi)/2;const cand=await evaluate(canvases,sizes,q);
+   let lo=0.2,hi=0.92;
+   for(let it=0;it<5;it++){check(ctx);
+    const q=(lo+hi)/2;const cand=await evaluate(canvases,sizes,q,useText);
     if(cand.blob.size<=targetBytes)lo=q;else hi=q;
     prog(70+it*5,L('আকার মেলানো হচ্ছে…','Fitting target size…'));await tick();}}
   canvases.length=0;
@@ -1040,7 +1100,14 @@ async function compressCore(ctx,file,{dpi,quality,targetBytes=0,strip=false,loss
  else if(best&&lossless)chosen=best.blob.size<lossless.size?best:{blob:lossless,method:'lossless'};
  else chosen=best||(lossless?{blob:lossless,method:'lossless'}:null);
  if(!chosen)throw new Error(L('কমপ্রেস করা যায়নি।','Compression failed.'));
- return{blob:chosen.blob,method:chosen.method,dpi:chosen.dpi,q:chosen.q,
+ const strategy=chosen.method==='lossless'
+  ?L('মান না কমিয়ে পুনঃসেভ (লসলেস)','Lossless re-save')
+  :chosen.useText
+   ?L(`হাইব্রিড: ${textPages}টি লেখার পৃষ্ঠা ভেক্টরই রাখা হয়েছে (লেখা সিলেক্ট করা যাবে), বাকি পৃষ্ঠা MozJPEG ${chosen.dpi} DPI`,
+      `Hybrid: ${textPages} text page(s) kept as vector (selectable), other pages MozJPEG at ${chosen.dpi} DPI`)
+   :L(`সব পৃষ্ঠা MozJPEG ছবি হিসেবে ${chosen.dpi} DPI, মান ${Math.round((chosen.q||quality)*100)}%`,
+      `All pages as MozJPEG images at ${chosen.dpi} DPI, quality ${Math.round((chosen.q||quality)*100)}%`);
+ return{blob:chosen.blob,method:chosen.method,dpi:chosen.dpi,q:chosen.q,strategy,
   targetMet:!targetBytes||chosen.blob.size<=targetBytes};}
 const pdfCompressTool={id:'pdf-compress',cat:'compress',icon:I.compress,
  title:{bn:'PDF কমপ্রেস',en:'Compress PDF'},
@@ -1058,7 +1125,7 @@ const pdfCompressTool={id:'pdf-compress',cat:'compress',icon:I.compress,
   ${rangeField(L,'pc-dpi',L('Custom DPI','Custom DPI'),50,400,150)}
   ${rangeField(L,'pc-q',L('Custom মান','Custom quality'),20,98,75,'%')}
   ${checkBox('pc-strip',L('মেটাডেটা মুছে ফেলুন','Strip metadata'))}
-  ${hintP(L('সৎ কথা: ছোট করতে পৃষ্ঠা ছবি হিসেবে তৈরি হতে পারে, তখন লেখা সিলেক্ট করা যাবে না। টার্গেটে পৌঁছানো না গেলে সবচেয়ে ছোট ফলটাই দেওয়া হবে এবং জানানো হবে।','Honest note: shrinking may rebuild pages as images, making text unselectable. If the target cannot be reached, the smallest result is given and you are told.'))}`,
+  ${hintP(L('প্রো ইঞ্জিন: লেখার পৃষ্ঠা ভেক্টরই থাকে (লেখা সিলেক্ট করা যায়), ছবি/স্ক্যান পৃষ্ঠা MozJPEG দিয়ে তৈরি হয়। খুব ছোট টার্গেটে সব পৃষ্ঠাই ছবি হতে পারে। টার্গেটে পৌঁছানো না গেলে সবচেয়ে ছোট ফলটাই দেওয়া হবে এবং জানানো হবে।','Honest note: shrinking may rebuild pages as images, making text unselectable. If the target cannot be reached, the smallest result is given and you are told.'))}`,
  init(root){initSync(root);},
  async run(ctx){need(ctx);const file=ctx.files[0];
   const preset=ctx.radio('pc-preset')||'balanced';
@@ -1073,8 +1140,7 @@ const pdfCompressTool={id:'pdf-compress',cat:'compress',icon:I.compress,
   stat(ctx,file.size,result.blob.size);
   if(result.method==='lossless')
    ctx.log(L('মান না কমিয়ে পুনঃসেভ করেই এই আকার পাওয়া গেছে।','This size was reached by re-saving without quality loss.'));
-  else ctx.log(L(`পৃষ্ঠা ${result.dpi} DPI, মান ${Math.round((result.q||quality)*100)}% এ তৈরি।`,
-   `Pages rendered at ${result.dpi} DPI, quality ${Math.round((result.q||quality)*100)}%.`));
+  else ctx.log(result.strategy||L(`পৃষ্ঠা ${result.dpi} DPI এ তৈরি।`,`Pages rendered at ${result.dpi} DPI.`));
   if(targetBytes&&!result.targetMet)
    ctx.log(L(`টার্গেট ${fmtBytes(targetBytes)}-এ পৌঁছানো যায়নি — সবচেয়ে ছোট পাওয়া গেছে ${fmtBytes(result.blob.size)}।`,
     `Target ${fmtBytes(targetBytes)} could not be reached — smallest achieved is ${fmtBytes(result.blob.size)}.`));

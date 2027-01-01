@@ -318,3 +318,22 @@ textarea.output{width:100%;min-height:220px;border:1.5px solid var(--border);bor
 }
 @media (max-width:900px){.section-head h2{white-space:normal}.stat-card::after{width:56px;height:56px;right:-22px;top:-22px}}
 @media (max-width:900px){html[lang="bn"] #sidebar.open,#sidebar.open{transform:none}}
+
+/* phone: 4 tool cards per row, Android-app icon style (v1.2.0) */
+@media (max-width:900px){
+  .tool-grid{grid-template-columns:repeat(4,1fr);gap:8px}
+  .tool-card{padding:11px 4px 9px;min-height:0;border-radius:15px;align-items:center;text-align:center;gap:6px}
+  .tool-card .tile{width:44px;height:44px;border-radius:13px;margin:0}
+  .tool-card .tile svg{width:23px;height:23px}
+  .tool-card h3{font-size:.72rem;line-height:1.3;font-weight:700;display:-webkit-box;
+    -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:1.87rem}
+  .tool-card p,.tool-card .go{display:none}
+  .section-head{margin:17px 0 8px;gap:2px 8px}
+  .section-head h2{font-size:1rem}
+  .section-head p{font-size:.76rem}
+}
+@media (max-width:380px){
+  .tool-grid{gap:6px}
+  .tool-card .tile{width:40px;height:40px}
+  .tool-card h3{font-size:.68rem}
+}

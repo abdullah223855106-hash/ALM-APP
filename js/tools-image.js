@@ -1,7 +1,8 @@
 // ALM-APP image tools. Everything is processed locally on canvas —
 // no image ever leaves the device. Honest limits are stated in each tool.
 import {L, $, $$, esc, fmtBytes, baseName, download, toast, getJSZip, getUTIF,
-        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=110';
+        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=120';
+import {encodePro, compressSmart, compressMaxQuality, downscaleCanvas, sharpen, blobToCanvas} from './codecs.js?v=120';
 
 // ---------------------------------------------------------------- helpers
 const svg = inner =>
@@ -134,11 +135,7 @@ async function encodeCanvas(canvas, format, quality = 0.9, bg = '#ffffff') {
                                  canvas.width, canvas.height);
     return new Blob([buf], {type: 'image/tiff'});
   }
-  const src = (format === 'jpg') ? drawCanvas(canvas, canvas.width, canvas.height, bg) : canvas;
-  const blob = await canvasToBlob(src, MIME[format], quality);
-  if (format === 'avif' && blob.type !== 'image/avif')
-    throw new Error(L('এই ব্রাউজারে AVIF তৈরি করা যায় না (Chrome-এর নতুন সংস্করণে সাধারণত যায়)। JPG বা WEBP বেছে নিন।',
-                      'This browser cannot encode AVIF (recent Chrome usually can). Please choose JPG or WEBP.'));
+  const {blob} = await encodePro(canvas, format, quality, {bg, effort: 2});
   return blob;
 }
 function uniqueName(name, used) {
@@ -149,63 +146,13 @@ function uniqueName(name, used) {
 }
 
 // ------------------------------------------------- target-size compression
-// Quality binary-search at full size, then progressively smaller dimensions.
-// Picks the candidate ≤ target with the best quality/dimension balance.
+// v1.2.0 pro engine: MozJPEG/WebP/AVIF WASM encoders + SSIM-scored search
+// (see js/codecs.js). Kept signature for batch + single tools.
 async function compressToTarget({source, width, height, targetBytes, formatChoice = 'auto',
-                                 bg = '#ffffff', onProgress, cancelled}) {
+                                 bg = '#ffffff', mode = 'target', onProgress, cancelled, log}) {
   const alpha = hasTransparency(source, width, height);
-  let format = formatChoice;
-  if (format === 'auto') {
-    // Keep PNG only when transparency matters AND the target is generous.
-    format = (alpha && targetBytes >= 200 * 1024) ? 'png' : 'jpg';
-  }
-  const scales = [1, 0.85, 0.7, 0.55, 0.42, 0.32, 0.24];
-  let best = null, smallest = null;
-  for (let si = 0; si < scales.length; si++) {
-    if (cancelled && cancelled()) throw new Error(L('বাতিল করা হয়েছে।', 'Cancelled.'));
-    const scale = scales[si];
-    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-    const canvas = drawCanvas(source, w, h, format === 'jpg' ? bg : null);
-    let candidate = null;
-    if (format === 'png') {
-      const blob = await canvasToBlob(canvas, 'image/png');
-      if (!smallest || blob.size < smallest.blob.size)
-        smallest = {blob, width: w, height: h, quality: null, format};
-      if (blob.size <= targetBytes) candidate = smallest.blob === blob ? smallest
-        : {blob, width: w, height: h, quality: null, format};
-    } else {
-      const hi = await canvasToBlob(canvas, MIME[format], 0.95);
-      if (hi.size <= targetBytes) {
-        candidate = {blob: hi, width: w, height: h, quality: 0.95, format};
-      } else {
-        const lo = await canvasToBlob(canvas, MIME[format], 0.08);
-        if (!smallest || lo.size < smallest.blob.size)
-          smallest = {blob: lo, width: w, height: h, quality: 0.08, format};
-        if (lo.size <= targetBytes) {
-          let a = 0.08, b = 0.95, bestBlob = lo, bestQ = 0.08;
-          for (let i = 0; i < 6; i++) {
-            if (cancelled && cancelled()) throw new Error(L('বাতিল করা হয়েছে।', 'Cancelled.'));
-            const mid = (a + b) / 2;
-            const blob = await canvasToBlob(canvas, MIME[format], mid);
-            if (blob.size <= targetBytes) { bestBlob = blob; bestQ = mid; a = mid; } else b = mid;
-            await tick();
-          }
-          candidate = {blob: bestBlob, width: w, height: h, quality: bestQ, format};
-        }
-      }
-    }
-    if (onProgress) onProgress((si + 1) / scales.length);
-    if (candidate) {
-      candidate.score = format === 'png' ? scale
-        : candidate.quality * 0.65 + scale * 0.35;
-      if (!best || candidate.score > best.score) best = candidate;
-      // Good enough quality at this size — no need to shrink further.
-      if (format === 'png' || candidate.quality >= 0.72) break;
-    }
-    await tick();
-  }
-  if (best) return {...best, reached: true, alpha};
-  return {...smallest, reached: false, alpha};
+  return compressSmart({source, width, height, targetBytes, formatChoice, bg,
+                        alpha, mode, onProgress, cancelled, log});
 }
 
 // Before/after compare slider (top image clipped by a range input).
@@ -234,6 +181,25 @@ function comparePreview(beforeBlob, afterBlob) {
   return wrap;
 }
 
+// 100% zoom centre-crop comparison (original top, result bottom).
+async function zoomCropPreview(beforeBlob, afterBlob) {
+  const [b, a] = [await blobToCanvas(beforeBlob), await blobToCanvas(afterBlob)];
+  const crop = (c, label) => {
+    const s = Math.min(360, c.width, c.height);
+    const out = makeCanvas(s, s), x = out.getContext('2d');
+    x.drawImage(c, (c.width - s) / 2, (c.height - s) / 2, s, s, 0, 0, s, s);
+    out.style.cssText = 'width:100%;max-width:360px;border-radius:10px;display:block';
+    const fig = document.createElement('figure'); fig.style.margin = '0';
+    const cap = document.createElement('figcaption'); cap.className = 'hint';
+    cap.textContent = label; fig.append(out, cap); return fig;
+  };
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:10px';
+  wrap.append(crop(b, L('মূল ছবি — 100% জুম', 'Original — 100% zoom')),
+              crop(a, L('নতুন ছবি — 100% জুম', 'New image — 100% zoom')));
+  return wrap;
+}
+
 // ==================================================================== tools
 const imageCompress = {
   id: 'image-compress', cat: 'compress', icon: ICONS.compress,
@@ -245,6 +211,9 @@ const imageCompress = {
     <div class="field"><label>${L('পদ্ধতি', 'Mode')}</label>
       <div class="seg">
         <label><input type="radio" name="ic-mode" value="target" checked><span>${L('টার্গেট সাইজ', 'Target size')}</span></label>
+        <label><input type="radio" name="ic-mode" value="best"><span>${L('সেরা মান (ধীর)', 'Best quality (slower)')}</span></label>
+        <label><input type="radio" name="ic-mode" value="balanced"><span>${L('দ্রুত', 'Fast')}</span></label>
+        <label><input type="radio" name="ic-mode" value="max"><span>${L('সর্বোচ্চ মান', 'Maximum quality')}</span></label>
         <label><input type="radio" name="ic-mode" value="manual"><span>${L('ম্যানুয়াল মান', 'Manual quality')}</span></label>
       </div></div>
     <div id="ic-target-wrap">
@@ -263,20 +232,21 @@ const imageCompress = {
     <div class="row2">
       <div class="field"><label for="ic-format">${L('আউটপুট ফরম্যাট', 'Output format')}</label>
         <select id="ic-format">
-          <option value="auto" selected>${L('অটো (সেরা)', 'Auto (best)')}</option>
-          <option value="jpg">JPG</option><option value="webp">WEBP</option><option value="png">PNG</option>
+          <option value="auto" selected>${L('সেরা কোয়ালিটি (Auto)', 'Best quality (Auto)')}</option>
+          <option value="avif">AVIF (${L('সবচেয়ে ছোট, সেরা মান', 'smallest, best quality')})</option>
+          <option value="webp">WEBP</option><option value="jpg">JPG (MozJPEG)</option><option value="png">PNG</option>
         </select></div>
       ${colorField('ic-bg', L('স্বচ্ছ অংশের পেছনের রং (JPG-তে)', 'Background for transparency (JPG)'))}
     </div>
     <p class="hint" id="ic-orig"></p>
-    <p class="hint">${L('অটো মোডে ছবি বিশ্লেষণ করে মান ও আকারের সেরা সমন্বয় খোঁজা হয়। খুব ছোট টার্গেটে আকার কিছুটা কমতে পারে। PNG লসলেস বলে টার্গেটে পৌঁছাতে আকার বেশি কমাতে হতে পারে।',
-                        'Auto mode analyses the image and searches for the best quality/size balance. Very small targets may reduce dimensions. PNG is lossless, so reaching a target may shrink dimensions more.')}</p>`,
+    <p class="hint">${L('প্রো ইঞ্জিন: MozJPEG, WebP ও AVIF এনকোডার দিয়ে অনেকগুলো বিকল্প তৈরি করে মান (SSIM) মেপে সেরাটি বেছে নেওয়া হয় — একই KB-তে আগের চেয়ে অনেক পরিষ্কার ছবি। সৎ কথা: 5 MB ছবি 100 KB করলে (৫০ গুণ ছোট) কিছু তথ্য হারাবেই, কোনো অ্যাপই তা ফেরত আনতে পারে না; লক্ষ্য হলো ওই সাইজে চোখে সবচেয়ে ভালো মান।',
+                        'Pro engine: MozJPEG, WebP and AVIF encoders generate many candidates and the best is picked by measured quality (SSIM) — far cleaner at the same KB. Honest note: shrinking 5 MB to 100 KB (50x) must lose some information; no app can avoid that. The goal is the best perceived quality at that size.')}</p>`,
   init(root, ctx) {
     wireRangeOutputs(root);
     const sync = () => {
       const mode = $('input[name="ic-mode"]:checked', root)?.value || 'target';
       const tw = $('#ic-target-wrap', root), mw = $('#ic-manual-wrap', root);
-      if (tw) tw.hidden = mode !== 'target';
+      if (tw) tw.hidden = !['target', 'best', 'balanced'].includes(mode);
       if (mw) mw.hidden = mode !== 'manual';
     };
     $$('input[name="ic-mode"]', root).forEach(r => {
@@ -300,11 +270,18 @@ const imageCompress = {
     if (mode === 'manual') {
       const q = Math.min(100, Math.max(5, num(ctx, 'ic-quality', 82))) / 100;
       let format = formatChoice;
-      if (format === 'auto') format = hasTransparency(source, width, height) ? 'png' : 'jpg';
+      if (format === 'auto') format = hasTransparency(source, width, height) ? 'webp' : 'jpg';
       ctx.progress(40, L('কমপ্রেস করা হচ্ছে…', 'Compressing…'));
-      const canvas = drawCanvas(source, width, height, format === 'jpg' ? bg : null);
-      const blob = await canvasToBlob(canvas, MIME[format], q);
-      result = {blob, width, height, quality: format === 'png' ? null : q, format, reached: true};
+      const canvas = downscaleCanvas(source, width, height, format === 'jpg' ? bg : null);
+      const {blob, engine} = format === 'png'
+        ? {blob: await canvasToBlob(canvas, 'image/png'), engine: 'PNG'}
+        : await encodePro(canvas, format, q, {bg, effort: 2});
+      result = {blob, width, height, quality: format === 'png' ? null : q, format, engine, reached: true};
+    } else if (mode === 'max') {
+      ctx.progress(15, L('সর্বোচ্চ মানে তৈরি হচ্ছে…', 'Encoding at maximum quality…'));
+      result = await compressMaxQuality({source, width, height, formatChoice, bg,
+        alpha: hasTransparency(source, width, height), cancelled: ctx.cancelled,
+        log: m => ctx.log(m)});
     } else {
       const targetKB = num(ctx, 'ic-target', 100);
       if (!(targetKB >= 5)) throw new Error(L('টার্গেট সাইজ কমপক্ষে 5 KB দিন।', 'Target size must be at least 5 KB.'));
@@ -315,11 +292,13 @@ const imageCompress = {
         ctx.log(L(`মূল ছবিই টার্গেটের মধ্যে আছে (${fmtBytes(file.size)} ≤ ${fmtBytes(targetBytes)})। হালকা রি-এনকোড করে দেখা হচ্ছে — মূল ফাইলটিও ডাউনলোডে দেওয়া হয়েছে।`,
                   `The original is already within target (${fmtBytes(file.size)} ≤ ${fmtBytes(targetBytes)}). Trying a light re-encode — the untouched original is also offered for download.`));
         let format = formatChoice;
-        if (format === 'auto') format = hasTransparency(source, width, height) ? 'png' : 'jpg';
-        const canvas = drawCanvas(source, width, height, format === 'jpg' ? bg : null);
-        const blob = await canvasToBlob(canvas, MIME[format], 0.92);
+        if (format === 'auto') format = hasTransparency(source, width, height) ? 'webp' : 'jpg';
+        const canvas = downscaleCanvas(source, width, height, format === 'jpg' ? bg : null);
+        const {blob, engine} = format === 'png'
+          ? {blob: await canvasToBlob(canvas, 'image/png'), engine: 'PNG'}
+          : await encodePro(canvas, format, 0.92, {bg, effort: 2});
         if (blob.size < file.size) {
-          result = {blob, width, height, quality: format === 'png' ? null : 0.92, format, reached: true};
+          result = {blob, width, height, quality: format === 'png' ? null : 0.92, format, engine, reached: true};
           ctx.addDownload(file, file.name, L('মূল ফাইল (অপরিবর্তিত)', 'Original file (unchanged)'));
         } else {
           result = {blob: file, width, height, quality: null,
@@ -329,8 +308,8 @@ const imageCompress = {
       } else {
         ctx.progress(5, L('ছবি বিশ্লেষণ করা হচ্ছে…', 'Analysing image…'));
         result = await compressToTarget({
-          source, width, height, targetBytes, formatChoice, bg,
-          cancelled: ctx.cancelled,
+          source, width, height, targetBytes, formatChoice, bg, mode,
+          cancelled: ctx.cancelled, log: m => ctx.log(m),
           onProgress: p => ctx.progress(5 + p * 85,
             L('সেরা মান খোঁজা হচ্ছে…', 'Searching for best quality…')),
         });
@@ -345,10 +324,13 @@ const imageCompress = {
     const name = keptOriginal ? file.name : `${baseName(file.name)}-compressed.${ext}`;
     ctx.addDownload(result.blob, name);
     ctx.addPreview(comparePreview(file, result.blob));
+    try { ctx.addPreview(await zoomCropPreview(file, result.blob)); } catch { /* optional */ }
     const saved = file.size ? (1 - result.blob.size / file.size) * 100 : 0;
     ctx.addStat(`<b>${L('মূল', 'Original')}:</b> ${fmtBytes(file.size)} · ${dimsText(width, height)}<br>
       <b>${L('নতুন', 'New')}:</b> ${fmtBytes(result.blob.size)} · ${dimsText(result.width, result.height)} · ${ext.toUpperCase()}${
-        result.quality != null ? ` · ${L('মান', 'quality')} ${Math.round(result.quality * 100)}%` : ''}<br>
+        result.quality != null ? ` · ${L('মান', 'quality')} ${Math.round(result.quality * 100)}%` : ''}${
+        result.engine ? ` · ${esc(result.engine)}` : ''}${
+        result.ssim != null ? `<br><b>${L('মান বজায় (SSIM)', 'Quality kept (SSIM)')}:</b> ${(result.ssim * 100).toFixed(1)}%` : ''}<br>
       <b>${L('সাশ্রয়', 'Saved')}:</b> ${saved >= 0 ? saved.toFixed(1) + '%' : '— (' + L('আগের চেয়ে বড়', 'larger than original') + ')'}`);
     ctx.progress(100, L('সম্পন্ন', 'Done'));
   },
@@ -382,7 +364,7 @@ const imageResize = {
     ${checkField('ir-lock', L('অনুপাত ঠিক রাখুন (Aspect ratio lock)', 'Lock aspect ratio'), true)}
     ${checkField('ir-fit', L('বক্সের মধ্যে ফিট করুন (দেওয়া মাপের ভিতরে সবচেয়ে বড়)', 'Fit within box (largest size inside given bounds)'))}
     <div class="row2">
-      ${formatField('ir-format', L('ফরম্যাট', 'Format'), ['jpg', 'png', 'webp'])}
+      ${formatField('ir-format', L('ফরম্যাট', 'Format'), ['jpg', 'webp', 'avif', 'png'])}
       ${colorField('ir-bg', L('স্বচ্ছ অংশের পেছনের রং (JPG-তে)', 'Background for transparency (JPG)'))}
     </div>
     ${rangeField('ir-quality', L('মান (Quality, JPG/WEBP)', 'Quality (JPG/WEBP)'), 5, 100, 90, '%')}
@@ -474,7 +456,7 @@ const imageResize = {
     const q = Math.min(100, Math.max(5, num(ctx, 'ir-quality', 90))) / 100;
     ctx.progress(50, L('আকার বদলানো হচ্ছে…', 'Resizing…'));
     const canvas = drawCanvas(source, outW, outH, format === 'jpg' ? (val(ctx, 'ir-bg') || '#ffffff') : null);
-    const blob = await canvasToBlob(canvas, MIME[format], q);
+    const blob = (await encodePro(canvas, format, q, {effort: 2})).blob;
     checkCancelled(ctx);
     ctx.addDownload(blob, `${baseName(file.name)}-${outW}x${outH}.${EXT[format]}`);
     ctx.addPreview(previewImg(blob));
@@ -809,7 +791,7 @@ const imageEditor = {
     }
     ctx.progress(80, L('সেভ করা হচ্ছে…', 'Encoding…'));
     const q = Math.min(100, Math.max(5, num(ctx, 'ie-quality', 92))) / 100;
-    const blob = await canvasToBlob(out, MIME[format], q);
+    const blob = format === 'png' ? await canvasToBlob(out, 'image/png') : (await encodePro(out, format, q, {effort: 2})).blob;
     checkCancelled(ctx);
     ctx.addDownload(blob, `${baseName(file.name)}-edited.${EXT[format]}`);
     ctx.addPreview(previewImg(blob));
@@ -1097,7 +1079,7 @@ const batchImage = {
     </div>
     <div id="b-sec-format" hidden>
       <div class="row2">
-        ${formatField('b-format', L('আউটপুট ফরম্যাট', 'Output format'), ['jpg', 'png', 'webp'])}
+        ${formatField('b-format', L('আউটপুট ফরম্যাট', 'Output format'), ['jpg', 'webp', 'avif', 'png'])}
         ${colorField('b-bg', L('স্বচ্ছ অংশের পেছনের রং (JPG)', 'Background for transparency (JPG)'))}
       </div>
       ${rangeField('b-quality', L('মান (Quality)', 'Quality'), 5, 100, 88, '%')}
@@ -1150,12 +1132,10 @@ const batchImage = {
         } else if (op === 'resize') {
           const s = Math.min(1, maxDim / Math.max(width, height));
           outW = Math.max(1, Math.round(width * s)); outH = Math.max(1, Math.round(height * s));
-          blob = await canvasToBlob(
-            drawCanvas(source, outW, outH, format === 'jpg' ? bg : null), MIME[format], q);
+          blob = (await encodePro(downscaleCanvas(source, outW, outH, format === 'jpg' ? bg : null), format, q, {bg, effort: 1})).blob;
           ext = EXT[format];
         } else {
-          blob = await canvasToBlob(
-            drawCanvas(source, width, height, format === 'jpg' ? bg : null), MIME[format], q);
+          blob = (await encodePro(downscaleCanvas(source, width, height, format === 'jpg' ? bg : null), format, q, {bg, effort: 1})).blob;
           ext = EXT[format];
         }
         const name = uniqueName(`${baseName(file.name)}.${ext}`, used);
@@ -1269,7 +1249,7 @@ const passportPhoto = {
     sxCtx.fillStyle = bg; sxCtx.fillRect(0, 0, pw, ph);
     sxCtx.drawImage(source, sx, sy, sw, sh, 0, 0, pw, ph);
     ctx.progress(40, L('ছবি তৈরি হচ্ছে…', 'Building photo…'));
-    const singleBlob = await canvasToBlob(single, 'image/jpeg', q);
+    const singleBlob = (await encodePro(single, 'jpg', q, {effort: 2})).blob;
     ctx.addDownload(singleBlob, `passport-${mmW}x${mmH}mm.jpg`,
       L('এক কপি ছবি', 'Single photo'));
 
@@ -1302,7 +1282,7 @@ const passportPhoto = {
         x.strokeRect(cxp + 0.5, cyp + 0.5, pw - 1, ph - 1);   // cutting guide
       }
       ctx.progress(80, L('শিট তৈরি হচ্ছে…', 'Building sheet…'));
-      const sheetBlob = await canvasToBlob(sheet, 'image/jpeg', q);
+      const sheetBlob = (await encodePro(sheet, 'jpg', q, {effort: 2})).blob;
       ctx.addDownload(sheetBlob,
         `passport-sheet-${sheetKind === 'a4' ? 'A4' : '4x6'}-${copies}copies.jpg`,
         L('ছাপার শিট', 'Print sheet'));
