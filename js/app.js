@@ -1,8 +1,8 @@
 // ALM-APP shell: router, dashboard, tool-page framework, settings/about, PWA.
-import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=102';
-import {PDF_TOOLS} from './tools-pdf.js?v=102';
-import {IMAGE_TOOLS} from './tools-image.js?v=102';
-import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=102';
+import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=110';
+import {PDF_TOOLS} from './tools-pdf.js?v=110';
+import {IMAGE_TOOLS} from './tools-image.js?v=110';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=110';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -90,10 +90,13 @@ function dashboardHTML(catFilter = null) {
   const cats = catFilter ? CATS.filter(c => c.id === catFilter) : CATS;
   let h = '';
   if (!catFilter) {
-    if (deferredInstall) h += `<div class="install-banner"><div class="grow"><b>${L('ফোনে ALM-APP ইনস্টল করুন', 'Install ALM-APP on your phone')}</b>
-      <small>${L('হোম স্ক্রিনে অ্যাপ আইকনসহ ব্যবহার করুন, অফলাইনেও ড্যাশবোর্ড খুলবে।', 'Use it from your home screen; dashboard works offline.')}</small></div>
-      <button class="btn btn-sm" id="banner-install">⬇ ${L('ইনস্টল', 'Install')}</button></div>`;
-    h += `<div class="hero"><div class="salam">${L('আসসালামু আলাইকুম', 'Assalamu alaikum')}</div>
+    h += `<a class="owner-hero" href="#/about">
+      <img class="owner-hero-photo" src="${OWNER_PHOTO}" alt="${OWNER.name}">
+      <span class="grow"><small>${L('আসসালামু আলাইকুম, আমি', 'Assalamu alaikum, I am')}</small>
+      <strong>${OWNER.name}</strong>
+      <span class="owner-hero-contact">${L('অ্যাপের মালিক ও ডেভেলপার', 'App owner & developer')} • 📞 ${OWNER.phone}</span></span>
+      <img class="owner-hero-logo" src="${APP_LOGO}" alt=""></a>`;
+    h += `<div class="hero">
       <h1>${L('PDF ও ছবির প্রিমিয়াম স্টুডিও', 'Premium PDF & Image Studio')}</h1>
       <p>${L(`${ALL_TOOLS.length}টি টুল — সব প্রসেসিং আপনার ব্রাউজারেই হয়। কোনো ফাইল সার্ভারে আপলোড হয় না, লগইন লাগে না, সম্পূর্ণ ফ্রি।`,
         `${ALL_TOOLS.length} tools — everything runs in your browser. No uploads, no login, completely free.`)}</p></div>
@@ -112,11 +115,6 @@ function dashboardHTML(catFilter = null) {
     h += `<div class="section-head"><h2>${state.lang === 'bn' ? c.title.bn : c.title.en}</h2><p>${state.lang === 'bn' ? c.desc.bn : c.desc.en}</p></div>
       <div class="tool-grid">${tools.map(toolCard).join('')}</div>`;
   }
-  if (!catFilter) h += `<a class="owner-strip" href="#/about">
-      <img src="${OWNER_PHOTO}" alt="${OWNER.name}">
-      <span class="grow"><small>${L('অ্যাপের মালিক ও ডেভেলপার', 'App owner & developer')}</small>
-      <strong>${OWNER.name}</strong><span class="owner-contact">📞 ${OWNER.phone} &nbsp;•&nbsp; ✉️ ${OWNER.email}</span></span>
-      <img class="owner-strip-logo" src="${APP_LOGO}" alt="ALM-APP logo"></a>`;
   h += `<p id="no-result" class="hint" hidden>${L('কোনো টুল পাওয়া যায়নি। অন্য শব্দ দিয়ে খুঁজুন।', 'No tool found. Try another word.')}</p>`;
   return h;
 }

@@ -1,7 +1,7 @@
 // ALM-APP image tools. Everything is processed locally on canvas —
 // no image ever leaves the device. Honest limits are stated in each tool.
 import {L, $, $$, esc, fmtBytes, baseName, download, toast, getJSZip, getUTIF,
-        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=102';
+        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=110';
 
 // ---------------------------------------------------------------- helpers
 const svg = inner =>
