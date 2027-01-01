@@ -1,9 +1,9 @@
 // ALM-APP shell: router, dashboard, tool-page framework, settings/about, PWA.
-import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js?v=130';
-import {PDF_TOOLS} from './tools-pdf.js?v=130';
-import {IMAGE_TOOLS} from './tools-image.js?v=130';
-import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=130';
-import {AI_PROVIDERS, getAiProviderConfig, saveAiProviderConfig, checkProviderModels} from './pdf2word.js?v=130';
+import {L, $, $$, esc, fmtBytes, download, toast, errText, state, VERSION} from './core.js?v=131';
+import {PDF_TOOLS} from './tools-pdf.js?v=131';
+import {IMAGE_TOOLS} from './tools-image.js?v=131';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js?v=131';
+import {AI_PROVIDERS, getAiProviderConfig, saveAiProviderConfig, checkProviderModels} from './pdf2word.js?v=131';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -234,7 +234,7 @@ function toolPage(t) {
     } catch (e) {
       console.error(e);
       $('#progress-wrap').hidden = true;
-      $('#msg').innerHTML = `<div class="error-box">⚠️ ${esc(e.message || String(e))}</div>`;
+      $('#msg').innerHTML = `<div class="error-box">⚠️ ${esc(errText(e))}</div>`;
     } finally {
       running = false; $('#run-btn').disabled = false; $('#cancel-btn').hidden = true;
     }
@@ -353,7 +353,7 @@ function settingsPage() {
         const cur = v.model.trim();
         st.textContent = L(`✅ key ঠিক আছে। মডেল (${models.length}টি): ${models.slice(0, 10).join(', ')}${models.length > 10 ? '…' : ''}${cur && models.length && !models.includes(cur) ? ` ⚠ বর্তমান মডেল "${cur}" তালিকায় নেই।` : ''}`,
           `✅ Key works. Models (${models.length}): ${models.slice(0, 10).join(', ')}${models.length > 10 ? '…' : ''}${cur && models.length && !models.includes(cur) ? ` ⚠ Current model "${cur}" is not in the list.` : ''}`);
-      } catch (e) { st.textContent = '⚠️ ' + (e.message || String(e)); }
+      } catch (e) { st.textContent = '⚠️ ' + errText(e); }
     };
   });
   $('#ai-save-all').onclick = () => {

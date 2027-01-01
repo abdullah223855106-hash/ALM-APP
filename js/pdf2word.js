@@ -3,8 +3,8 @@
 //   entirely in the browser. Mode 2 (AI): user's OWN Gemini API key(s),
 //   stored only in localStorage on this device — never in code or logs.
 import {L, esc, baseName, getPdfJs, getJSZip, getTesseract, parsePages,
-        canvasToBlob, makeCanvas, loadImageFile, tick, sleep, hasBangla} from './core.js?v=130';
-import {encodePro} from './codecs.js?v=130';
+        canvasToBlob, makeCanvas, loadImageFile, tick, sleep, hasBangla, errText, openPdfJs, fmtBytes} from './core.js?v=131';
+import {encodePro} from './codecs.js?v=131';
 
 /* ================= AI providers (device-only keys) =================
    Keys live ONLY in localStorage on this device — never in code or logs.
@@ -86,6 +86,15 @@ function aiHttpError(providerName, status) {
 }
 export async function checkProviderModels(id, key, baseUrl) {
   const meta = AI_PROVIDERS.find(p => p.id === id);
+  try { return await checkProviderModelsInner(meta, id, key, baseUrl); }
+  catch (e) {
+    if (e instanceof TypeError || (typeof Event !== 'undefined' && e instanceof Event))
+      throw new Error(L(`${meta.name}: ইন্টারনেট সংযোগ পাওয়া যায়নি — সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।`,
+                        `${meta.name}: no internet connection — check and try again.`));
+    throw new Error(errText(e));
+  }
+}
+async function checkProviderModelsInner(meta, id, key, baseUrl) {
   if (meta.kind === 'gemini') {
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models',
       {headers: {'x-goog-api-key': key}});
@@ -178,16 +187,17 @@ export async function aiTranscribe(imageBlob, {cancelled, onLog, label = ''} = {
         return {markdown, provider: prov.id, providerName: prov.name, model: prov.model, keyIndex: ki};
       } catch (e) {
         if (cancelled && cancelled()) throw e;
-        const isNet = e instanceof TypeError;
+        const isNet = e instanceof TypeError ||
+          (typeof Event !== 'undefined' && e instanceof Event);
         const msg = isNet
           ? L(`${prov.name}: ইন্টারনেট সংযোগ পাওয়া যায়নি।`, `${prov.name}: no internet connection.`)
-          : e.message;
+          : `${prov.name}: ${errText(e)}`;
         failures.push(msg);
         const more = ki + 1 < prov.keys.length
           ? L('পরের key চেষ্টা হচ্ছে…', 'trying next key…')
           : L('পরের provider চেষ্টা হচ্ছে…', 'trying next provider…');
         if (onLog) onLog(`⚠ ${msg} ${more}`);
-        const ra = parseFloat(e.retryAfter || '');
+        const ra = parseFloat((e && e.retryAfter) || '');
         await sleep(Math.min(15000, Math.max(500, (isNaN(ra) ? 0.8 : ra) * 1000)));
       }
     }
@@ -688,6 +698,24 @@ async function renderPageCanvas(page, dpi) {
   await page.render({canvasContext: g, viewport: vp, background: '#ffffff'}).promise;
   return {canvas, pageW: base.width, pageH: base.height, scale: dpi / 72};
 }
+// Render trying lower DPIs before giving up (phone memory / worker hiccups).
+async function renderWithFallback(page, dpis, onLog, label = '') {
+  let lastErr = null;
+  for (const dpi of dpis) {
+    try { return await renderPageCanvas(page, dpi); }
+    catch (e) {
+      lastErr = e;
+      if (onLog && dpi !== dpis[dpis.length - 1])
+        onLog(L(`${label ? label + ': ' : ''}পৃষ্ঠা রেন্ডার হয়নি (${errText(e)}) — কম DPI-তে আবার চেষ্টা হচ্ছে…`,
+                `${label ? label + ': ' : ''}page render failed (${errText(e)}) — retrying at lower DPI…`));
+      await sleep(300);
+    }
+  }
+  const err = new Error(L(`পৃষ্ঠাটি রেন্ডার করা যায়নি (${errText(lastErr)})।`,
+                          `Could not render this page (${errText(lastErr)}).`));
+  err.code = 'RENDER_FAILED'; err.cause = lastErr;
+  throw err;
+}
 async function canvasJpeg(canvas, q = 0.88) {
   try { const {blob} = await encodePro(canvas, 'jpg', q, {effort: 1}); return blob; }
   catch { return canvasToBlob(canvas, 'image/jpeg', q); }
@@ -706,10 +734,19 @@ async function cropImageBlob(page, box, pageH, dpi = 200) {
 
 /* OCR blocks from a canvas (Tesseract ben+eng) */
 export async function ocrCanvasBlocks(canvas, {lang = 'eng+ben', onProgress} = {}) {
-  const Tesseract = await getTesseract();
-  const {data} = await Tesseract.recognize(canvas, lang, {
-    logger: m => { if (onProgress && typeof m.progress === 'number') onProgress(m.progress, m.status); },
-  });
+  let data;
+  try {
+    const Tesseract = await getTesseract();
+    ({data} = await Tesseract.recognize(canvas, lang, {
+      logger: m => { if (onProgress && typeof m.progress === 'number') onProgress(m.progress, m.status); },
+    }));
+  } catch (e) {
+    // Tesseract worker failures can reject with a raw Event on phones
+    const err = new Error(L(`OCR চলেনি (${errText(e)}) — প্রথমবার OCR-এ ইন্টারনেট লাগে, সংযোগ পরীক্ষা করুন।`,
+                            `OCR failed (${errText(e)}) — first OCR use needs internet; check your connection.`));
+    err.code = 'OCR_FAILED'; err.cause = e;
+    throw err;
+  }
   const ocrLines = (data.lines || []).filter(l => l.text && l.text.trim());
   if (ocrLines.length >= 2) {
     const heights = ocrLines.map(l => (l.bbox.y1 - l.bbox.y0) || 12);
@@ -755,7 +792,7 @@ export async function ocrCanvasBlocks(canvas, {lang = 'eng+ben', onProgress} = {
 }
 
 /* Local extraction of one PDF page -> blocks */
-export async function extractPdfPageBlocks(pdfjs, page, {includeImages = true, forceOcr = false, onOcrProgress} = {}) {
+export async function extractPdfPageBlocks(pdfjs, page, {includeImages = true, forceOcr = false, onOcrProgress, onLog, label = ''} = {}) {
   const vp = page.getViewport({scale: 1});
   const pageW = vp.width, pageH = vp.height;
   const tc = await page.getTextContent();
@@ -764,11 +801,25 @@ export async function extractPdfPageBlocks(pdfjs, page, {includeImages = true, f
   const geo = await pageGeometry(pdfjs, page);
   const stats = {ocr: false, tables: 0, images: 0};
   if (forceOcr || chars < 24) {
-    const {canvas} = await renderPageCanvas(page, 300);
     let blocks = [];
-    try { blocks = await ocrCanvasBlocks(canvas, {onProgress: onOcrProgress}); }
-    finally { canvas.width = canvas.height = 0; }
-    stats.ocr = true;
+    try {
+      const {canvas} = await renderWithFallback(page, [300, 200, 150], onLog, label);
+      try { blocks = await ocrCanvasBlocks(canvas, {onProgress: onOcrProgress}); }
+      finally { canvas.width = canvas.height = 0; }
+      stats.ocr = true;
+    } catch (e) {
+      // One bad page must not kill the whole conversion.
+      stats.ocrFailed = true;
+      if (onLog) onLog(L(`${label ? label + ': ' : ''}${errText(e)} এই পৃষ্ঠায় বিকল্প পদ্ধতি ব্যবহার হচ্ছে।`,
+                         `${label ? label + ': ' : ''}${errText(e)} Using a fallback for this page.`));
+      if (lines.length) {
+        blocks = linesToBlocks(lines, pageW, median(lines.map(l => l.size)) || 11);
+      } else {
+        blocks = [{type: 'p', runs: plainRuns(L(
+          '[এই পৃষ্ঠাটি স্ক্যান করা — OCR চলেনি বলে লেখা তোলা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন, অথবা AI মোড ব্যবহার করুন।]',
+          '[This page is a scan — OCR failed, so no text could be read. Check your internet and retry, or use AI mode.]'))}];
+      }
+    }
     return {blocks, pageW, pageH, margin: 56, stats};
   }
   const bodySize = median(lines.map(l => l.size)) || 11;
@@ -833,10 +884,12 @@ async function runPool(items, limit, worker) {
 
 export async function convertPdfToWord(ctx, file, opts = {}) {
   const {mode = 'local', pageRange = '', pageBreaks = true, includeImages = true} = opts;
-  const pdfjs = await getPdfJs();
-  const data = await file.arrayBuffer();
-  const doc = await pdfjs.getDocument({data}).promise;
+  const modeName = mode === 'ai' ? 'AI' : mode === 'ocr' ? 'OCR' : 'Pro Local';
+  ctx?.log?.(L(`শুরু: PDF → Word · মোড ${modeName} · ফাইল ${file.name} (${fmtBytes(file.size)})`,
+               `Start: PDF → Word · mode ${modeName} · file ${file.name} (${fmtBytes(file.size)})`));
+  const {pdfjs, doc} = await openPdfJs(file, {onLog: m => ctx?.log?.(m)});
   const total = doc.numPages;
+  ctx?.log?.(L(`PDF খুলেছে: মোট ${total} পৃষ্ঠা।`, `PDF opened: ${total} page(s).`));
   const indices = parsePages(pageRange, total);
   if (mode === 'ai' && !getActiveAiProviders().length) {
     const err = new Error(L('AI মোডের জন্য আগে Settings-এ যেকোনো একটি AI key বসান (Gemini/Groq/OpenRouter)।', 'Add at least one AI key in Settings first for AI mode (Gemini/Groq/OpenRouter).'));
@@ -845,7 +898,9 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
   }
   const pages = new Array(indices.length);
   const report = {pages: indices.length, totalPages: total, ocrPages: [], aiPages: 0,
-                  fallbackPages: [], tables: 0, images: 0, aiProviders: {}};
+                  fallbackPages: [], tables: 0, images: 0, aiProviders: {}, mode,
+                  diag: L(`মোড ${modeName} · মোট ${total} পৃষ্ঠা, রূপান্তর ${indices.length} পৃষ্ঠা`,
+                          `Mode ${modeName} · ${total} page(s) total, converting ${indices.length}`)};
   let done = 0;
   const progress = label => ctx?.progress?.(Math.round(done / indices.length * 92), label);
   const doPage = async (pageIdx, slot) => {
@@ -855,7 +910,7 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
     try {
       if (mode === 'ai') {
         try {
-          const {canvas, pageW, pageH} = await renderPageCanvas(page, 150);
+          const {canvas, pageW, pageH} = await renderWithFallback(page, [150, 120, 96], m => ctx?.log?.(m), label);
           let blob;
           try { blob = await canvasJpeg(canvas, 0.87); }
           finally { canvas.width = canvas.height = 0; }
@@ -871,20 +926,33 @@ export async function convertPdfToWord(ctx, file, opts = {}) {
         } catch (e) {
           if (ctx?.cancelled?.()) throw e;
           report.fallbackPages.push(pageIdx + 1);
-          ctx?.log?.(L(`পৃষ্ঠা ${pageIdx + 1}: AI দিয়ে হয়নি (${e.message}) — লোকাল পদ্ধতিতে করা হচ্ছে।`,
-                        `Page ${pageIdx + 1}: AI failed (${e.message}) — using local extraction.`));
+          ctx?.log?.(L(`পৃষ্ঠা ${pageIdx + 1}: AI দিয়ে হয়নি (${errText(e)}) — লোকাল পদ্ধতিতে করা হচ্ছে।`,
+                        `Page ${pageIdx + 1}: AI failed (${errText(e)}) — using local extraction.`));
           // fall through to local
         }
       }
       const r = await extractPdfPageBlocks(pdfjs, page, {
-        includeImages, forceOcr: mode === 'ocr',
+        includeImages, forceOcr: mode === 'ocr', onLog: m => ctx?.log?.(m), label,
         onOcrProgress: (p, st) => ctx?.progress?.(
           Math.round((done + p) / indices.length * 92), `${label} OCR ${st || ''}`),
       });
       pages[slot] = {blocks: r.blocks, pageW: r.pageW, pageH: r.pageH, margin: r.margin};
       if (r.stats.ocr) report.ocrPages.push(pageIdx + 1);
+      if (r.stats.ocrFailed && !report.fallbackPages.includes(pageIdx + 1))
+        report.fallbackPages.push(pageIdx + 1);
       report.tables += r.stats.tables;
       report.images += r.stats.images;
+    } catch (e) {
+      if (ctx?.cancelled?.()) throw e;
+      // A single bad page becomes a note page; the rest still converts.
+      report.fallbackPages.push(pageIdx + 1);
+      ctx?.log?.(L(`পৃষ্ঠা ${pageIdx + 1} করা যায়নি (${errText(e)}) — বাকি পৃষ্ঠাগুলো চলছে।`,
+                    `Page ${pageIdx + 1} failed (${errText(e)}) — continuing with the rest.`));
+      const vp = page.getViewport({scale: 1});
+      pages[slot] = {blocks: [{type: 'p', runs: plainRuns(L(
+        `[পৃষ্ঠা ${pageIdx + 1} রূপান্তর করা যায়নি: ${errText(e)}]`,
+        `[Page ${pageIdx + 1} could not be converted: ${errText(e)}]`))}],
+        pageW: vp.width, pageH: vp.height, margin: 56};
     } finally {
       done++; progress(label);
       if (page.cleanup) page.cleanup();
@@ -909,13 +977,29 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
     err.code = 'NO_KEY';
     throw err;
   }
+  const modeName = mode === 'ai' ? 'AI' : 'Pro Local (OCR)';
+  ctx?.log?.(L(`শুরু: ছবি → Word · মোড ${modeName} · ${files.length}টি ছবি`,
+               `Start: Image → Word · mode ${modeName} · ${files.length} image(s)`));
   const pages = new Array(files.length);
-  const report = {pages: files.length, ocrPages: [], aiPages: 0, fallbackPages: [], tables: 0, images: 0, aiProviders: {}};
+  const report = {pages: files.length, ocrPages: [], aiPages: 0, fallbackPages: [], tables: 0, images: 0, aiProviders: {}, mode,
+                  diag: L(`মোড ${modeName} · ${files.length}টি ছবি`, `Mode ${modeName} · ${files.length} image(s)`)};
   let done = 0;
   const doImage = async (file, slot) => {
     cancelCheck(ctx);
     const label = `${file.name} (${slot + 1}/${files.length})`;
-    const {source, width, height} = await loadImageFile(file);
+    let source, width, height;
+    try { ({source, width, height} = await loadImageFile(file)); }
+    catch (e) {
+      report.fallbackPages.push(slot + 1);
+      ctx?.log?.(L(`ছবি ${slot + 1} (${file.name}): ${errText(e)}`,
+                    `Image ${slot + 1} (${file.name}): ${errText(e)}`));
+      pages[slot] = {blocks: [{type: 'p', runs: plainRuns(L(
+        `[${file.name} ছবিটি পড়া যায়নি: ${errText(e)}]`,
+        `[Could not read image ${file.name}: ${errText(e)}]`))}],
+        pageW: 595, pageH: 842, margin: 50};
+      done++; ctx?.progress?.(Math.round(done / files.length * 92), label);
+      return;
+    }
     // A4-ish page, image aspect preserved for embed sizing
     const pageW = 595, pageH = 842;
     const blocks = [];
@@ -951,8 +1035,8 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
         } catch (e) {
           if (ctx?.cancelled?.()) throw e;
           report.fallbackPages.push(slot + 1);
-          ctx?.log?.(L(`ছবি ${slot + 1}: AI দিয়ে হয়নি (${e.message}) — OCR দিয়ে করা হচ্ছে।`,
-                        `Image ${slot + 1}: AI failed (${e.message}) — using OCR.`));
+          ctx?.log?.(L(`ছবি ${slot + 1}: AI দিয়ে হয়নি (${errText(e)}) — OCR দিয়ে করা হচ্ছে।`,
+                        `Image ${slot + 1}: AI failed (${errText(e)}) — using OCR.`));
         }
       }
       if (!blocks.length) {
@@ -969,6 +1053,14 @@ export async function convertImagesToWord(ctx, files, opts = {}) {
           });
           blocks.push(...ocrBlocks);
           report.ocrPages.push(slot + 1);
+        } catch (e) {
+          if (ctx?.cancelled?.()) throw e;
+          report.fallbackPages.push(slot + 1);
+          ctx?.log?.(L(`ছবি ${slot + 1}: ${errText(e)}`,
+                        `Image ${slot + 1}: ${errText(e)}`));
+          blocks.push({type: 'p', runs: plainRuns(L(
+            '[এই ছবি থেকে লেখা তোলা যায়নি — OCR চলেনি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন, অথবা AI মোড ব্যবহার করুন।]',
+            '[No text could be read from this image — OCR failed. Check your internet and retry, or use AI mode.]'))});
         } finally { c.width = c.height = 0; }
       }
       if (embedOriginal) {

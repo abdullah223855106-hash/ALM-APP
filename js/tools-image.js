@@ -1,8 +1,8 @@
 // ALM-APP image tools. Everything is processed locally on canvas —
 // no image ever leaves the device. Honest limits are stated in each tool.
 import {L, $, $$, esc, fmtBytes, baseName, download, toast, getJSZip, getUTIF,
-        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, state} from './core.js?v=130';
-import {encodePro, compressSmart, compressMaxQuality, downscaleCanvas, sharpen, blobToCanvas} from './codecs.js?v=130';
+        canvasToBlob, makeCanvas, loadImageFile, hexToRgb, tick, errText, state} from './core.js?v=131';
+import {encodePro, compressSmart, compressMaxQuality, downscaleCanvas, sharpen, blobToCanvas} from './codecs.js?v=131';
 
 // ---------------------------------------------------------------- helpers
 const svg = inner =>
@@ -1148,7 +1148,7 @@ const batchImage = {
       } catch (err) {
         if (ctx.cancelled && ctx.cancelled()) throw err;
         failed++;
-        ctx.log(`✗ ${file.name}: ${err.message || err}`);
+        ctx.log(`✗ ${file.name}: ${errText(err)}`);
       }
       await tick();
     }

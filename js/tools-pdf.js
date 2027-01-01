@@ -1,7 +1,7 @@
 // ALM-APP PDF tools. All processing is local in the browser.
-import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,state} from './core.js?v=130';
-import {encodePro} from './codecs.js?v=130';
-import {convertPdfToWord, convertImagesToWord, countAiKeys, getActiveAiProviders} from './pdf2word.js?v=130';
+import {L,$,$$,esc,fmtBytes,baseName,download,toast,getPdfJs,getPdfLib,getFontkit,getJSZip,getXLSX,getTesseract,getBornomalaBytes,hasBangla,parsePages,canvasToBlob,makeCanvas,loadImageFile,hexToRgb,tick,errText,openPdfJs,state} from './core.js?v=131';
+import {encodePro} from './codecs.js?v=131';
+import {convertPdfToWord, convertImagesToWord, countAiKeys, getActiveAiProviders} from './pdf2word.js?v=131';
 
 /* ---------- icons ---------- */
 const svg=inner=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
@@ -59,8 +59,7 @@ function warnLarge(ctx,file,pages){if(!ctx||!ctx.log)return;
 const pdfBlob=bytes=>new Blob([bytes],{type:'application/pdf'});
 async function pdfLibDoc(file,opts={}){const PDFLib=await getPdfLib();const bytes=await file.arrayBuffer();
  const doc=await PDFLib.PDFDocument.load(bytes,{ignoreEncryption:true,...opts});return{PDFLib,doc,bytes};}
-async function pdfJsDoc(file,password){const pdfjs=await getPdfJs();const data=await file.arrayBuffer();
- const doc=await pdfjs.getDocument(password?{data,password}:{data}).promise;return{pdfjs,doc};}
+async function pdfJsDoc(file,password,ctx){return openPdfJs(file,{password,onLog:ctx&&ctx.log?m=>ctx.log(m):null});}
 async function saveBlob(doc,opts){return pdfBlob(await doc.save(opts));}
 function stat(ctx,orig,final,label){const pct=orig>0?Math.round((1-final/orig)*100):0;
  ctx.addStat(`<b>${esc(label||L('আকার','Size'))}:</b> ${fmtBytes(orig)} → ${fmtBytes(final)}${pct>0?` <b>(${pct}% ${L('কমেছে','smaller')})</b>`:pct<0?` (${-pct}% ${L('বেড়েছে','larger')})`:''}`);}
@@ -373,7 +372,7 @@ const organizeTool={id:'organize',cat:'pdf',icon:I.organize,
      else if(act==='extract'){await orgSave(ctx,true,true);return;}
      else if(act==='save'){await orgSave(ctx,false,true);return;}
      renderOrg(root);
-    }catch(e){toast(e.message,'err');}};});
+    }catch(e){toast(errText(e),'err');}};});
   const file=(ctx.files||[])[0];
   if(!file){org.key='';org.file=null;org.pages=[];org.selected.clear();renderOrg(root);return;}
   if(fileKey(file)===org.key){renderOrg(root);return;}
@@ -612,7 +611,7 @@ const signatureTool={id:'signature',cat:'pdf',icon:I.signature,
   else{const pad=document.getElementById('sig-pad');
    if(pad)sigCanvas=trimCanvas(pad);
    if(!sigCanvas&&sigState.dataUrl){const img=await new Promise((res,rej)=>{
-     const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=sigState.dataUrl;});
+     const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error(L('স্বাক্ষরের ছবিটি পড়া যায়নি।','Could not read the signature image.')));i.src=sigState.dataUrl;});
     const c=makeCanvas(img.naturalWidth,img.naturalHeight);
     c.getContext('2d').drawImage(img,0,0);sigCanvas=trimCanvas(c);}}
   if(!sigCanvas)throw new Error(L('আগে স্বাক্ষর আঁকুন বা ছবি তুলুন।','Draw a signature or upload an image first.'));
@@ -910,6 +909,7 @@ function wordModeInit(prefix){
 }
 function wordReport(ctx,r,unit){
  const rep=r.report,st=r.stats;
+ if(rep.diag)ctx.log('ℹ️ '+rep.diag);
  ctx.addStat(`<b>${L('রিপোর্ট','Report')}:</b> ${rep.pages} ${unit} · ${st.paragraphs} ${L('অনুচ্ছেদ','paragraphs')} · `+
   `${st.headings} ${L('শিরোনাম','headings')} · ${st.tables} ${L('টেবিল','tables')} · ${st.images} ${L('ছবি','images')}`+
   (rep.aiPages?` · ${rep.aiPages} ${L('AI পৃষ্ঠা','AI pages')}${rep.aiProviders&&Object.keys(rep.aiProviders).length?' ('+Object.entries(rep.aiProviders).map(([k,v])=>k+': '+v).join(', ')+')':''}`:'')+

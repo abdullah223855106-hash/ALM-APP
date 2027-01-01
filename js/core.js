@@ -1,6 +1,6 @@
 // ALM-APP core: state, i18n helper, CDN library loaders, utilities.
 // Everything processes locally in the browser. No file ever leaves the device.
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 export const state = {
   lang: localStorage.getItem('alm-lang') || 'bn',
   theme: localStorage.getItem('alm-theme') || 'system',
@@ -15,6 +15,47 @@ export function fmtBytes(n) {
   if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
   return (n / 1048576).toFixed(2) + ' MB';
 }
+
+// Central error -> friendly text. NEVER returns "[object Event]"/"[object Object]".
+// Browsers reject with raw Events in several places (Image.onerror, worker
+// onerror, script load), which used to surface as "⚠️ [object Event]".
+export function errText(e) {
+  const generic = () => L('একটি সমস্যা হয়েছে — আবার চেষ্টা করুন। ইন্টারনেট সংযোগ ও ফাইলটি ঠিক আছে কি না দেখুন।',
+                           'Something went wrong — please try again. Check your internet connection and the file.');
+  if (e == null) return generic();
+  if (typeof e === 'string') return e.trim() || generic();
+  if (typeof e === 'number' || typeof e === 'boolean') return generic();
+  const name = e.name || '';
+  if (name === 'AbortError' || name === 'TimeoutError')
+    return L('কাজটি বাতিল হয়েছে বা সময় শেষ হয়ে গেছে — আবার চেষ্টা করুন।',
+             'The task was cancelled or timed out — please try again.');
+  if (name === 'PasswordException' || /password/i.test(e.message || ''))
+    return L('PDF-টি পাসওয়ার্ড-সুরক্ষিত — আগে Unlock টুল দিয়ে খুলে নিন।',
+             'This PDF is password-protected — unlock it first with the Unlock tool.');
+  if (name === 'InvalidPDFException' || /invalid pdf/i.test(e.message || ''))
+    return L('PDF ফাইলটি পড়া যায়নি — ফাইলটি নষ্ট হতে পারে, অথবা এটি আসলে PDF নয়। অন্য PDF দিয়ে চেষ্টা করুন।',
+             'Could not read this PDF — it may be damaged, or not really a PDF. Try another PDF.');
+  if (e instanceof Error && e.message && !/^\[object /.test(e.message)) return e.message;
+  // ErrorEvent / Event (worker, image, script load failures)
+  if (typeof Event !== 'undefined' && e instanceof Event) {
+    if (e.message) return String(e.message);
+    if (e.type === 'error')
+      return L('লাইব্রেরি বা ওয়ার্কার লোড করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+               'A library or worker could not load — check your internet connection and try again.');
+    return generic();
+  }
+  if (e.reason != null && e.reason !== e) return errText(e.reason);
+  if (typeof e.message === 'string' && e.message.trim() && !/^\[object /.test(e.message)) return e.message;
+  if (e.status) return L(`সার্ভারে সমস্যা হয়েছে (${e.status}) — আবার চেষ্টা করুন।`,
+                          `Server error (${e.status}) — please try again.`);
+  if (e.type === 'error')
+    return L('লাইব্রেরি বা ওয়ার্কার লোড করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+             'A library or worker could not load — check your internet connection and try again.');
+  return generic();
+}
+export const isCancelErr = e => !!e && (e.name === 'AbortError' ||
+  /বাতিল করা হয়েছে|Cancelled\./.test(e.message || ''));
+
 export const baseName = name => name.replace(/\.[^.]+$/, '') || 'file';
 export function download(blob, name) {
   const a = document.createElement('a');
@@ -25,7 +66,7 @@ export function download(blob, name) {
 export function toast(msg, type = '') {
   let box = $('#toasts');
   if (!box) { box = document.createElement('div'); box.id = 'toasts'; document.body.appendChild(box); }
-  const d = document.createElement('div'); d.className = 'toast ' + type; d.textContent = msg;
+  const d = document.createElement('div'); d.className = 'toast ' + type; d.textContent = typeof msg === 'string' ? msg : errText(msg);
   box.appendChild(d); setTimeout(() => d.classList.add('show'), 10);
   setTimeout(() => { d.classList.remove('show'); setTimeout(() => d.remove(), 350); }, 4200);
 }
@@ -44,18 +85,58 @@ const cache = {};
 function loadScript(url) {
   if (!cache[url]) cache[url] = new Promise((res, rej) => {
     const s = document.createElement('script'); s.src = url; s.crossOrigin = 'anonymous';
-    s.onload = res; s.onerror = () => rej(new Error(L('লাইব্রেরি লোড করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করুন।', 'Could not load library — check your internet connection.')));
+    const fail = () => { delete cache[url]; s.remove();
+      rej(new Error(L('লাইব্রেরি লোড করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+                      'Could not load library — check your internet connection and try again.'))); };
+    const timer = setTimeout(fail, 45000);
+    s.onload = () => { clearTimeout(timer); res(); };
+    s.onerror = () => { clearTimeout(timer); fail(); };
     document.head.appendChild(s);
   });
   return cache[url];
 }
 export async function getPdfJs() {
   if (!cache.pdfjs) {
-    cache.pdfjs = import(/* @vite-ignore */ CDN.pdfjs).then(m => {
-      m.GlobalWorkerOptions.workerSrc = CDN.pdfjsWorker; return m;
-    });
+    cache.pdfjs = (async () => {
+      try {
+        const m = await import(/* @vite-ignore */ CDN.pdfjs);
+        m.GlobalWorkerOptions.workerSrc = CDN.pdfjsWorker; return m;
+      } catch (e1) {
+        // one retry with a cache-busted URL (stale/corrupt cached module)
+        const m = await import(/* @vite-ignore */ CDN.pdfjs + '?retry=1');
+        m.GlobalWorkerOptions.workerSrc = CDN.pdfjsWorker; return m;
+      }
+    })().catch(e => { delete cache.pdfjs;
+      throw new Error(L('PDF লাইব্রেরি লোড করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+                        'Could not load the PDF library — check your internet connection and try again.')); });
   }
   return cache.pdfjs;
+}
+// Open a PDF with pdf.js: retry once (fresh bytes; cache-busted worker URL on
+// worker-looking failures), then a friendly named error. Never an Event.
+export async function openPdfJs(file, {password, onLog} = {}) {
+  const pdfjs = await getPdfJs();
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const data = await file.arrayBuffer();
+      const doc = await pdfjs.getDocument(password ? {data, password} : {data}).promise;
+      return {pdfjs, doc};
+    } catch (e) {
+      lastErr = e;
+      if (e && (e.name === 'PasswordException' || e.name === 'InvalidPDFException')) break;
+      if (attempt === 0) {
+        if (onLog) onLog(L('PDF খুলতে সমস্যা হয়েছে — আবার চেষ্টা হচ্ছে…',
+                           'Trouble opening the PDF — retrying…'));
+        // worker may be a stale cached copy: force a fresh worker download
+        try { pdfjs.GlobalWorkerOptions.workerSrc = CDN.pdfjsWorker + '?retry=1'; } catch {}
+        await sleep(600);
+      }
+    }
+  }
+  const err = new Error(errText(lastErr));
+  err.code = 'PDF_OPEN_FAILED'; err.cause = lastErr;
+  throw err;
 }
 export async function getPdfLib() { await loadScript(CDN.pdflib); return window.PDFLib; }
 export async function getFontkit() {
@@ -115,7 +196,7 @@ export async function loadImageFile(file) {
   } catch {
     const url = URL.createObjectURL(file);
     try {
-      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(L('ছবিটি পড়া যায়নি — ফরম্যাটটি সমর্থিত নয় বা ফাইলটি নষ্ট। JPG/PNG দিয়ে চেষ্টা করুন।', 'Could not read this image — unsupported format or damaged file. Try JPG/PNG.'))); i.src = url; });
       return {source: img, width: img.naturalWidth, height: img.naturalHeight};
     } finally { /* keep url alive while img used; revoked by GC of page */ }
   }
