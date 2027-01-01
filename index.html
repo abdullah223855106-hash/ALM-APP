@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="bn" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ALM-APP — PDF ও ছবির প্রিমিয়াম স্টুডিও</title>
+<meta name="description" content="ALM-APP: privacy-focused PDF & image processing studio. সব প্রসেসিং আপনার ব্রাউজারেই — কোনো ফাইল সার্ভারে যায় না।">
+<meta name="theme-color" content="#063b3a">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+<script>
+// Apply saved theme/language before paint (no flash)
+(function(){try{var t=localStorage.getItem('alm-theme')||'system';
+var dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
+document.documentElement.dataset.theme=dark?'dark':'light';
+document.documentElement.lang=localStorage.getItem('alm-lang')||'bn';}catch(e){}})();
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar" aria-label="Main menu">
+    <a class="brand" href="#/">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="6" y="10" width="26" height="32" rx="4" fill="#0e9488"/><rect x="14" y="6" width="26" height="32" rx="4" fill="#f4c95d"/><path d="M20 30l6-12 6 12h-4.2l-1.8-3.6L24.2 30z" fill="#063b3a"/></svg></span>
+      <span class="brand-text"><strong>ALM-APP</strong><small id="brand-sub">PDF ও ছবির স্টুডিও</small></span>
+    </a>
+    <nav id="side-nav"></nav>
+    <div class="side-foot">
+      <div class="privacy-pill"><span aria-hidden="true">🛡</span><span id="privacy-pill-text">নিরাপদ ও সুরক্ষিত<br><small>সব প্রসেসিং আপনার ব্রাউজারেই</small></span></div>
+      <div class="version" id="version-text">ALM-APP v1.0.0</div>
+    </div>
+  </aside>
+  <div id="scrim" hidden></div>
+  <main id="main">
+    <header id="topbar">
+      <button id="menu-btn" class="icon-btn" aria-label="Menu">☰</button>
+      <div class="crumb" id="crumb">ALM-APP</div>
+      <div class="top-actions">
+        <button id="install-btn" class="btn btn-ghost btn-sm" hidden>⬇ <span data-i18n-install>ইনস্টল</span></button>
+        <button id="lang-btn" class="btn btn-ghost btn-sm" aria-label="Language">EN</button>
+        <button id="theme-btn" class="icon-btn" aria-label="Theme">🌙</button>
+      </div>
+    </header>
+    <section id="view" tabindex="-1"></section>
+    <footer id="footer"></footer>
+  </main>
+  <nav id="bottom-nav" aria-label="Mobile menu"></nav>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
