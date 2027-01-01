@@ -22,13 +22,18 @@ document.documentElement.lang=localStorage.getItem('alm-lang')||'bn';}catch(e){}
 <div id="app">
   <aside id="sidebar" aria-label="Main menu">
     <a class="brand" href="#/">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="6" y="10" width="26" height="32" rx="4" fill="#0e9488"/><rect x="14" y="6" width="26" height="32" rx="4" fill="#f4c95d"/><path d="M20 30l6-12 6 12h-4.2l-1.8-3.6L24.2 30z" fill="#063b3a"/></svg></span>
+      <span class="brand-mark" aria-hidden="true"><img src="icons/icon.svg" alt=""></span>
       <span class="brand-text"><strong>ALM-APP</strong><small id="brand-sub">PDF ও ছবির স্টুডিও</small></span>
     </a>
     <nav id="side-nav"></nav>
     <div class="side-foot">
+      <a class="owner-card" href="#/about">
+        <img id="owner-photo-side" alt="Abdullah Al Muafy">
+        <span class="owner-meta"><small id="owner-label">অ্যাপের মালিক ও ডেভেলপার</small><strong>Abdullah Al Muafy</strong>
+        <span class="owner-contact">📞 01406107008<br>✉️ abdullahalmuafy@gmail.com</span></span>
+      </a>
       <div class="privacy-pill"><span aria-hidden="true">🛡</span><span id="privacy-pill-text">নিরাপদ ও সুরক্ষিত<br><small>সব প্রসেসিং আপনার ব্রাউজারেই</small></span></div>
-      <div class="version" id="version-text">ALM-APP v1.0.0</div>
+      <div class="version" id="version-text">ALM-APP v1.0.1</div>
     </div>
   </aside>
   <div id="scrim" hidden></div>

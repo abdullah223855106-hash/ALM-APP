@@ -2,6 +2,7 @@
 import {L, $, $$, esc, fmtBytes, download, toast, state, VERSION} from './core.js';
 import {PDF_TOOLS} from './tools-pdf.js';
 import {IMAGE_TOOLS} from './tools-image.js';
+import {OWNER, OWNER_PHOTO, APP_LOGO} from './branding.js';
 
 const ICONS = {
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -45,7 +46,11 @@ function applyLang() {
   $('#privacy-pill-text').innerHTML = L('নিরাপদ ও সুরক্ষিত<br><small>সব প্রসেসিং আপনার ব্রাউজারেই</small>',
     'Safe &amp; private<br><small>All processing in your browser</small>');
   const inst = document.querySelector('[data-i18n-install]'); if (inst) inst.textContent = L('ইনস্টল', 'Install');
-  $('#footer').textContent = `ALM-APP v${VERSION} • ` + L('সব প্রসেসিং আপনার ব্রাউজারেই — কোনো ফাইল সার্ভারে যায় না।', 'All processing happens in your browser — no file is uploaded.');
+  $('#footer').innerHTML = `ALM-APP v${VERSION} • ${L('তৈরি করেছেন', 'Made by')} <b>${OWNER.name}</b> • ` +
+    `<a href="tel:${OWNER.phoneIntl}">${OWNER.phone}</a> • <a href="mailto:${OWNER.email}">${OWNER.email}</a><br>` +
+    L('সব প্রসেসিং আপনার ব্রাউজারেই — কোনো ফাইল সার্ভারে যায় না।', 'All processing happens in your browser — no file is uploaded.');
+  const sp = $('#owner-photo-side'); if (sp && !sp.src) sp.src = OWNER_PHOTO;
+  const ol = $('#owner-label'); if (ol) ol.textContent = L('অ্যাপের মালিক ও ডেভেলপার', 'App owner & developer');
 }
 
 /* ---------- navigation ---------- */
@@ -107,6 +112,11 @@ function dashboardHTML(catFilter = null) {
     h += `<div class="section-head"><h2>${state.lang === 'bn' ? c.title.bn : c.title.en}</h2><p>${state.lang === 'bn' ? c.desc.bn : c.desc.en}</p></div>
       <div class="tool-grid">${tools.map(toolCard).join('')}</div>`;
   }
+  if (!catFilter) h += `<a class="owner-strip" href="#/about">
+      <img src="${OWNER_PHOTO}" alt="${OWNER.name}">
+      <span class="grow"><small>${L('অ্যাপের মালিক ও ডেভেলপার', 'App owner & developer')}</small>
+      <strong>${OWNER.name}</strong><span class="owner-contact">📞 ${OWNER.phone} &nbsp;•&nbsp; ✉️ ${OWNER.email}</span></span>
+      <img class="owner-strip-logo" src="${APP_LOGO}" alt="ALM-APP logo"></a>`;
   h += `<p id="no-result" class="hint" hidden>${L('কোনো টুল পাওয়া যায়নি। অন্য শব্দ দিয়ে খুঁজুন।', 'No tool found. Try another word.')}</p>`;
   return h;
 }
@@ -300,6 +310,21 @@ function aboutPage() {
   $('#crumb').innerHTML = `ALM-APP / <b>${L('সম্পর্কে', 'About')}</b>`;
   $('#view').innerHTML = `<div class="tool-head"><span class="tile tint-amber">${ICONS.about}</span>
     <div><h1>ALM-APP</h1><p>${L('প্রিমিয়াম, প্রাইভেসি-কেন্দ্রিক PDF ও ছবি প্রসেসিং স্টুডিও।', 'A premium, privacy-focused PDF & image processing studio.')}</p></div></div>
+  <div class="card owner-about">
+    <img class="owner-about-photo" src="${OWNER_PHOTO}" alt="${OWNER.name}">
+    <div class="grow">
+      <small class="owner-role">${L('অ্যাপের মালিক ও ডেভেলপার', 'App owner & developer')}</small>
+      <h2>${OWNER.name}</h2>
+      <p class="owner-contact-big">📞 <a href="tel:${OWNER.phoneIntl}">${OWNER.phone}</a><br>
+      ✉️ <a href="mailto:${OWNER.email}">${OWNER.email}</a></p>
+      <div class="run-row">
+        <a class="btn btn-sm" href="tel:${OWNER.phoneIntl}">📞 ${L('কল করুন', 'Call')}</a>
+        <a class="btn btn-sm btn-ghost" href="https://wa.me/${OWNER.whatsapp}" target="_blank" rel="noopener">💬 WhatsApp</a>
+        <a class="btn btn-sm btn-ghost" href="mailto:${OWNER.email}">✉️ ${L('ইমেইল', 'Email')}</a>
+      </div>
+    </div>
+    <img class="owner-about-logo" src="${APP_LOGO}" alt="ALM-APP logo">
+  </div>
   <div class="card">
     <h2 style="font-size:1.15rem;margin-bottom:8px">🛡 ${L('প্রাইভেসি প্রতিশ্রুতি', 'Privacy promise')}</h2>
     <p>${L('কোনো ডেটাবেস, সার্ভার, লগইন বা পেইড API নেই। আপনার PDF ও ছবি কখনোই ডিভাইস ছেড়ে যায় না — সব কাজ ব্রাউজারের ভেতরে হয়। প্রথমবার কোনো টুল খুললে শুধু সেই টুলের ওপেন-সোর্স লাইব্রেরি ডাউনলোড হয়, আপনার ফাইল নয়।',
